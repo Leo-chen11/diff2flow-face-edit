@@ -427,4 +427,12 @@ EXTRA_SETS="batch=8 conditioner_input=recon target_src_from_recon=true" TAG=reco
 
 判斷：跟對照組在同 R50 準確率下比 ArcFace、屬性保持、區域保持。差距在雜訊內（整體 ≤0.003、單一屬性 ≤0.009，以 nodds_s2 那組重新確認）就刪掉；變差超過雜訊就留下，那就是它有用的證據。
 
+### 2026-11-28：最終模型只重訓第二階段
+
+第一階段資料夾（`multi_v1_min_2teach_seed1`）裡的 `config.json` 其實是 `multi_v1_min_2teach_seed1_bn_ctrl_from50k` 的設定（run_name 不符、resume_dir 指向自己），第一階段 0→50k 的原始設定已經不在這個檔案裡，無法照原樣從第 0 步重建。所以最終模型沿用現有的第一階段 checkpoint（50k），只用新配方重訓第二階段（50k→130k，batch 8）× 3 個種子：這也正是所有消融的做法，消融的證據可以直接對應到最終模型。論文寫成「第一階段共用，第二階段採用最終配方，報 3 個種子的平均與標準差」。
+
+```bash
+DRY_RUN=1 CUSTOM_SETS="use_diffusion_guidance=false use_clip_prompt_loss=false conditioner_input=recon target_src_from_recon=true batch=8" SCALES="0.2 0.4 0.6 0.8 1.0 1.25 1.5 2.0" TAG=final ARMS="custom@1 custom@2 custom@3" bash scripts/launch_stage2_ablation.sh "$O/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long" "0"
+```
+
 限制：這些都只在第二階段（50k 之後）拿掉。結論要寫成「第二階段不需要」；最終配方決定後，用完整訓練 × 3 個種子確認。
