@@ -23,7 +23,10 @@
 #   TAG=orig S1_SETS="velocity_field=original" S2_SETS="velocity_field=original" \
 #       bash scripts/launch_chain_fix.sh <stage1 run dir> <stage2 run dir> <gpu id>
 # After stage 2 the new run is also scored by scripts/editing_curves.py on the held-out faces
-# (--sample_offset 500), the protocol of the paper's tables.
+# (--sample_offset 500), the protocol of the paper's tables: no reading rule (CR), one curve per face set
+# in FACE_SETS (default "direction consensus"; CSVs curves_model_s<step>_off500_crnone{,_consensus}.csv).
+# EVAL_ORIG=0 skips scoring the original chain again (default 1); FOREGROUND=1 runs the queue in this
+# shell instead of in the background (scripts/launch_final_model.sh chains several seeds that way).
 set -uo pipefail
 
 S1=${1:?usage: bash scripts/launch_chain_fix.sh <stage1 run dir> <stage2 run dir> <gpu id>}
@@ -75,15 +78,16 @@ ev() {   # <run dir> <step>
     echo "$cmd"
 }
 
-STEPS=(
-    "stage1_train|$T1"
-    "stage1_eval_new|$(ev "output/$MODEL/$N1" "$END1")"
-    "stage1_eval_orig|$(ev "$S1" "$END1")"
-    "stage2_train|$T2"
-    "stage2_eval_new|$(ev "output/$MODEL/$N2" "$END2")"
-    "stage2_eval_orig|$(ev "$S2" "$END2")"
-    "stage2_curves_new|python -m scripts.editing_curves --checkpoint_dir output/$MODEL/$N2 --step $END2 --independent_attr_weights $R50 --independent_attr_backbone r50 --method model --scales 0.2 0.4 0.6 0.8 1.0 1.25 1.5 --sample_offset 500 --num_samples 500"
-)
+EVAL_ORIG=${EVAL_ORIG:-1}
+read -r -a FACE_SETS <<< "${FACE_SETS:-direction consensus}"
+STEPS=("stage1_train|$T1" "stage1_eval_new|$(ev "output/$MODEL/$N1" "$END1")")
+[ "$EVAL_ORIG" = 1 ] && STEPS+=("stage1_eval_orig|$(ev "$S1" "$END1")")
+STEPS+=("stage2_train|$T2" "stage2_eval_new|$(ev "output/$MODEL/$N2" "$END2")")
+[ "$EVAL_ORIG" = 1 ] && STEPS+=("stage2_eval_orig|$(ev "$S2" "$END2")")
+for fs in "${FACE_SETS[@]}"; do
+    fstag=""; [ "$fs" = direction ] || fstag="_$fs"
+    STEPS+=("stage2_curves_${fs}|python -m scripts.editing_curves --checkpoint_dir output/$MODEL/$N2 --step $END2 --independent_attr_weights $R50 --independent_attr_backbone r50 --method model --face_set $fs --scales 0.2 0.4 0.6 0.8 1.0 1.25 1.5 2.0 --sample_offset 500 --num_samples 500 --out_csv output/$MODEL/$N2/curves_model_s${END2}_off500_crnone${fstag}.csv")
+done
 Q=""
 for s in "${STEPS[@]}"; do
     name=${s%%|*}; cmd=${s#*|}
@@ -97,5 +101,9 @@ for s in "${STEPS[@]}"; do
 done
 
 [ "${DRY_RUN:-0}" = 1 ] && { echo "(DRY_RUN: nothing launched)"; exit 0; }
+if [ "${FOREGROUND:-0}" = 1 ]; then
+    bash -c "$Q echo 'all done' >> $LOG/status.txt"
+    exit $?
+fi
 nohup bash -c "$Q echo 'all done' >> $LOG/status.txt" > /dev/null 2>&1 &
 echo "launched. progress: tail -f $LOG/stage1_train.log   status: cat $LOG/status.txt"
