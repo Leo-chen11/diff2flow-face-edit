@@ -55,6 +55,18 @@ if [ -n "$WAIT_TAG" ] && [ "${DRY_RUN:-0}" != 1 ]; then
     while pgrep -f "logs/stage2_ablation_$WAIT_TAG" > /dev/null || pgrep -f "train_sdflow" > /dev/null; do
         sleep 600
     done
+fi
+if [ "${DRY_RUN:-0}" != 1 ] && command -v nvidia-smi > /dev/null; then
+    # and until the GPU is (nearly) empty: h-Edit holds SD v1.4 in fp32 and full 64x64 attention maps,
+    # about 10-13 GB at its peak; anything else still on the card (an eval, another user) could make it run out
+    GPU_IDX=${CUDA_VISIBLE_DEVICES:-0}; GPU_IDX=${GPU_IDX%%,*}
+    while used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -i "$GPU_IDX" | tr -d ' ') \
+          && [ "${used:-0}" -gt "${MAX_USED_MB:-3000}" ]; do
+        status "GPU $GPU_IDX has $used MiB in use (> ${MAX_USED_MB:-3000}): waiting"
+        sleep 600
+    done
+fi
+if [ -n "$WAIT_TAG" ] && [ "${DRY_RUN:-0}" != 1 ]; then
     [ -f "$RUN/save_models/prior-$(printf '%07d' "$STEP")" ] \
         || { status "!! the queue ended but $RUN has no step $STEP checkpoint (training failed?): stopped"; exit 1; }
     grep -q "failed" "logs/stage2_ablation_$WAIT_TAG/status.txt" 2>/dev/null \

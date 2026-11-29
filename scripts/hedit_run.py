@@ -209,6 +209,8 @@ def main():
             save(edited, path)
             n_edits += 1
         pipe.unet.set_attn_processor(default_procs)
+        del controller
+        torch.cuda.empty_cache()                         # as main_demo.py does after every image
         el = time.time() - t_all
         print(f'[{k + 1}/{len(todo)}] face {e["face"]} {e["attribute"]} {e["direction"]}: '
               f'{len(missing)} strengths in {time.time() - t0:.0f}s; {el / max(n_edits, 1):.1f}s per edit, '
