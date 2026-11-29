@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from scripts.accuracy_ladder import ATTRS, all_row, ladder, load, pooled, runs_for
+from scripts.accuracy_ladder import ATTRS, OPTIONAL_RUNS, all_row, ladder, load, pooled, runs_for
 
 TARGETS = [40, 50, 60, 70, 80, 90, 95]   # 95, not 100: no pooled curve reaches 100%
 # the smallest strength each method can take (run_heldout_curves.sh passes the same to `suggest`):
@@ -117,7 +117,7 @@ def classify(cell, min_strength=0.0):
 def report(curves_dir, targets, runs=None, variants='nocr'):
     runs = runs or [(n, os.path.join(curves_dir, f)) for n, f in runs_for(variants)]
     data = {n: load(p) for n, p in runs if os.path.exists(p)}
-    missing = [n for n, p in runs if not os.path.exists(p)]
+    missing = [n for n, p in runs if not os.path.exists(p) and n not in dict(OPTIONAL_RUNS)]
     covered = {n: [a for a in ATTRS if a in d] for n, d in data.items()}
     common = [a for a in ATTRS if all(a in c for c in covered.values())]
     lines = [f'# Coverage check: R50 {", ".join(f"{t:g}" for t in targets)}%  ({curves_dir})', '']

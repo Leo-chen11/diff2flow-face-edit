@@ -109,6 +109,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
+from PIL import Image
 import torch
 import torch.nn.functional as F
 import torchvision.transforms as T
@@ -352,7 +353,20 @@ class OfficialSDFlow:
 def main():
     p = build_parser()
     p.add_argument('--method', default='model',
-                   choices=['model', 'linear', 'boundary', 'interfacegan', 'sdflow', 'lt', 'styleflow', 'adatrans', 'gradctrl', 'plugen', 'deltaedit'])
+                   choices=['model', 'linear', 'boundary', 'interfacegan', 'sdflow', 'lt', 'styleflow', 'adatrans', 'gradctrl', 'plugen', 'deltaedit',
+                            'images'])
+    p.add_argument('--images_dir', default='./output/hedit',
+                   help='--method images: an image-space editor run outside this script (h-Edit, scripts/hedit_run.py). '
+                        'With --images_export: write <dir>/sources/<face>.png (the e4e reconstruction G(latent), '
+                        'area-resized to 512) and <dir>/manifest.json (each scored face x attribute and its requested '
+                        'direction, chosen by exactly the rule every other method is scored with), and stop. Without it: '
+                        'score <dir>/edits/<attribute>/s<strength>/<face>.png, --scales being the strengths the editor '
+                        'ran (its own units). A missing file stops the script (no face is silently dropped).')
+    p.add_argument('--images_export', action='store_true', help='--method images: export the sources (see --images_dir)')
+    p.add_argument('--max_faces_per_attr', type=int, default=None,
+                   help='score only the first N faces of each attribute that pass the face-set rule (test order). The '
+                        'same N gives every method the same faces: run the other methods with it too to compare '
+                        'with a slow editor scored on a subset (e.g. h-Edit, --max_faces_per_attr 100).')
     p.add_argument('--interfacegan_boundaries', default='./data/interfacegan_boundaries.pth',
                    help='--method interfacegan: scripts/fit_interfacegan.py output. --scales are distances.')
     p.add_argument('--deltaedit_dir', default='./data/deltaedit',
@@ -553,6 +567,11 @@ def main():
 
     rec = defaultdict(lambda: defaultdict(list))      # rec[(attr, scale)][metric] -> per-sample values
     seen = 0
+    taken = defaultdict(int)                          # --max_faces_per_attr: faces kept so far per attribute
+    img_export = args.method == 'images' and args.images_export
+    img_entries, img_missing = [], []
+    if args.method == 'images':
+        os.makedirs(os.path.join(args.images_dir, 'sources'), exist_ok=True)
     with torch.no_grad():
         for img, latent, pred in tqdm(loader, desc=f'curves ({args.method})'):
             if seen >= args.num_samples:
@@ -587,11 +606,41 @@ def main():
                     _cs = sc_src[:, g]
                     keep = (keep & ((sp[:, g] > CLEAR_HI) | (sp[:, g] < CLEAR_LO))
                             & ((_cs > CLEAR_HI) | (_cs < CLEAR_LO)) & ((_cs > 0.5) == (sp[:, g] > 0.5)))
+                if args.max_faces_per_attr is not None:
+                    for b in range(keep.numel()):
+                        if keep[b]:
+                            if taken[g] < args.max_faces_per_attr:
+                                taken[g] += 1
+                            else:
+                                keep[b] = False
                 if not keep.any():
+                    continue
+                if args.method == 'images':
+                    face_ids = [args.sample_offset + seen + b for b in range(keep.numel())]
+                if img_export:
+                    src512 = resize_for_judge(src, (512, 512))
+                    for b in torch.nonzero(keep).flatten().tolist():
+                        fp = os.path.join(args.images_dir, 'sources', f'{face_ids[b]}.png')
+                        if not os.path.exists(fp):
+                            T.functional.to_pil_image(((src512[b].float().cpu() + 1) / 2).clamp(0, 1)).save(fp)
+                        img_entries.append({'face': face_ids[b], 'attribute': name(g), 'attr_index': g,
+                                            'direction': 'add' if float(d[b]) > 0 else 'remove'})
                     continue
                 others = [j for j in (attrs if args.preserve_set == 'edited' else range(40)) if j != g]
                 for sc in args.scales:
-                    if sdf is not None:
+                    if args.method == 'images':
+                        # the editor's output where the face is scored; elsewhere the source (masked out below)
+                        face = resize_for_judge(src, (512, 512)).clone()
+                        for b in torch.nonzero(keep).flatten().tolist():
+                            fp = os.path.join(args.images_dir, 'edits', name(g), f's{sc:g}', f'{face_ids[b]}.png')
+                            if not os.path.exists(fp):
+                                img_missing.append(fp)
+                                continue
+                            im = T.functional.to_tensor(Image.open(fp).convert('RGB')).to(face) * 2 - 1
+                            if im.shape[-1] != face.shape[-1] or im.shape[-2] != face.shape[-2]:
+                                im = resize_for_judge(im[None], tuple(face.shape[-2:]))[0]
+                            face[b] = im
+                    elif sdf is not None:
                         face = sdf.edit(G, img, latent, g, d, sc, margin=args.consistent_reading)
                     elif ada is not None:
                         from models.adatrans import adatrans_edit
@@ -640,7 +689,7 @@ def main():
                         # consensus faces: both judges read the source clearly and the same way, so the
                         # requested direction is the same whichever judge stands in for the user
                         both = (((cs > CLEAR_HI) | (cs < CLEAR_LO)) & ((sp[:, g] > CLEAR_HI) | (sp[:, g] < CLEAR_LO))
-                                & ((cs > 0.5) == (sp[:, g] > 0.5)))
+                                & ((cs > 0.5) == (sp[:, g] > 0.5))) & keep
                         c_ok = torch.where(cs > 0.5, ce < 0.5 - args.success_margin,
                                            ce > 0.5 + args.success_margin)
                         # faces scored for R50 accuracy where the two judges read the source differently
@@ -681,6 +730,23 @@ def main():
                         r['cons_r50'] += ok[both].float().tolist()
                         r['dis_r50'] += ok[disagree].float().tolist()
             seen += img.size(0)
+
+    if img_export:
+        man = os.path.join(args.images_dir, 'manifest.json')
+        json.dump({'face_set': args.face_set, 'sample_offset': args.sample_offset, 'num_samples': seen,
+                   'max_faces_per_attr': args.max_faces_per_attr, 'direction_judge': args.direction_judge,
+                   'source_size': 512, 'entries': img_entries}, open(man, 'w'), indent=1)
+        per = defaultdict(int)
+        for e in img_entries:
+            per[(e['attribute'], e['direction'])] += 1
+        print(f'exported {len(img_entries)} face x attribute edits ({len(set(e["face"] for e in img_entries))} '
+              f'faces) to {args.images_dir}: ' + ', '.join(f'{a} {dr} {n}' for (a, dr), n in sorted(per.items())))
+        print(f'manifest: {man}')
+        return
+    if img_missing:
+        raise SystemExit(f'{len(img_missing)} edited images are missing, e.g. {img_missing[:3]}: the editor has not '
+                         f'finished these strengths (scripts/hedit_run.py resumes), or --scales / '
+                         f'--max_faces_per_attr differ from what it ran')
 
     rows = []
     for g in attrs:
@@ -755,7 +821,9 @@ def main():
                                             if args.method == 'deltaedit' else None),
                               'plugen_dir': args.plugen_dir if args.method == 'plugen' else None,
                               'plugen_others': args.plugen_others if args.method == 'plugen' else None,
-                              'plugen_mode': args.plugen_mode if args.method == 'plugen' else None},
+                              'plugen_mode': args.plugen_mode if args.method == 'plugen' else None,
+                              'images_dir': args.images_dir if args.method == 'images' else None,
+                              'max_faces_per_attr': args.max_faces_per_attr},
                    'rows': rows}, f, indent=2)
     print(f'saved {path}\nplot: python evaluation/plot_strength_curves.py --run NAME={path} '
           f'[--run OTHER=...] --attributes All --output_dir ./output/curves')

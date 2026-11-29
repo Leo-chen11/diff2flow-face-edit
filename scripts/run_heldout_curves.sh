@@ -37,9 +37,12 @@ SDF_STEP=${SDF_STEP:-17549}
 FACE_SET=${FACE_SET:-direction}
 CR=${CR:-0.1}
 if [ "$FACE_SET" = consensus ]; then OUT=${OUT:-output/curves_consensus}; else OUT=${OUT:-output/curves}; fi
+# MAX_PER_ATTR=N: only the first N faces of each attribute (every method the same faces), the subset a slow
+# image-space editor (h-Edit, scripts/hedit_run.py) is scored on; its curves go to <OUT>_capN
+if [ -n "${MAX_PER_ATTR:-}" ]; then OUT=${OUT}_cap$MAX_PER_ATTR; fi
 METHODS=${METHODS:-ours_nocr sdflow5 styleflow adatrans gradctrl plugen deltaedit lt}
 J="--independent_attr_weights ./data/r50_celebahq_eval.pth --independent_attr_backbone r50"
-H="--sample_offset 500 --num_samples 500 --face_set $FACE_SET"
+H="--sample_offset 500 --num_samples 500 --face_set $FACE_SET${MAX_PER_ATTR:+ --max_faces_per_attr $MAX_PER_ATTR}"
 mkdir -p "$OUT"
 
 ROUNDS=${ROUNDS:-3}     # coverage rounds per method (scripts/ladder_check.py suggest); 0 = off
@@ -95,6 +98,12 @@ for m in $METHODS; do
         styleflow)    run styleflow 0 --method styleflow --scales 0.1 0.25 0.5 0.75 1 1.5 2 3 4 5 ;;
         styleflow_cr) run styleflow_cr$CR 0 --method styleflow --consistent_reading "$CR" \
                           --scales 0.1 0.25 0.5 0.75 1 1.5 2 3 4 5 ;;
+        hedit)        # scores the images scripts/hedit_run.py made (HEDIT_DIR, HEDIT_SCALES = the strengths it ran);
+                      # no coverage rounds: a new strength needs hedit_run.py first (it says which are missing)
+                      _r=$ROUNDS; ROUNDS=0
+                      run hedit 0 --method images --images_dir "${HEDIT_DIR:-./output/hedit}" \
+                          --scales ${HEDIT_SCALES:-0 1.5 2.5 3.5 5 7.5 10 12.5 15}
+                      ROUNDS=$_r ;;
         interfacegan) run interfacegan 0 --method interfacegan \
                           --interfacegan_boundaries ./data/interfacegan_boundaries.pth \
                           --scales 0.25 0.5 1 1.5 2 2.5 3 4 5 6 8 10 ;;

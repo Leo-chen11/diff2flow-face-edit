@@ -53,13 +53,16 @@ NOCR_RUNS = [('Ours', 'ours_nocr_off500.csv'), ('SDFlow', 'sdflow5_off500.csv'),
 CR_RUNS = [('Ours+CR', 'ours_cr0.1_off500.csv'), ('SDFlow+CR', 'sdflow5_cr0.1_off500.csv'),
            ('StyleFlow+CR', 'styleflow_cr0.1_off500.csv')]
 DEFAULT_RUNS = NOCR_RUNS + BASE_RUNS
+# methods drawn when their CSV is there and not missed when it is not (an image-space editor scored on a
+# subset, --max_faces_per_attr: scripts/hedit_run.py)
+OPTIONAL_RUNS = [('h-Edit', 'hedit_off500.csv')]
 
 
 def runs_for(variants='nocr'):
     """The default (name, csv) list: nocr (default, no CR anywhere), cr (the flow methods with the
     reading rule), both."""
     flows = {'nocr': NOCR_RUNS, 'cr': CR_RUNS, 'both': NOCR_RUNS + CR_RUNS}[variants]
-    return flows + BASE_RUNS
+    return flows + BASE_RUNS + OPTIONAL_RUNS
 FLAT = 0.005          # accuracy gain (0-1) between the last two strengths below which a curve has flattened
 ID_FLOOR = 0.35       # ArcFace below which the face is no longer the same person: a target not reached by
                       # then is not chased with larger strengths
@@ -140,7 +143,8 @@ def ladder(pts, target, key):
 # so that the lines stay apart in grey print; a "+CR" variant takes its method's colour, dashed
 PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
 MARKERS = 'osD^vPXh<>'
-ORDER = ['Ours', 'AdaTrans', 'SDFlow', 'GradCtrl', 'StyleFlow', 'LT', 'PluGeN', 'DeltaEdit', 'InterFaceGAN']
+ORDER = ['Ours', 'AdaTrans', 'SDFlow', 'GradCtrl', 'StyleFlow', 'LT', 'PluGeN', 'DeltaEdit']
+EXTRA_STYLE = {'h-Edit': ('#5f5f5f', '*')}    # a 9th method: neutral ink, its own marker, labelled at its end
 
 
 def plot(cells, targets, judge, scope, stem):
@@ -162,7 +166,7 @@ def plot(cells, targets, judge, scope, stem):
     ends, vals = [], []
     for k, (n, row) in enumerate(cells.items()):
         b = bases.index(n.replace('+CR', ''))
-        col, mk = PALETTE[b % len(PALETTE)], MARKERS[b % len(MARKERS)]
+        col, mk = EXTRA_STYLE.get(n.replace('+CR', ''), (PALETTE[b % len(PALETTE)], MARKERS[b % len(MARKERS)]))
         got = [(t, c[4]) for t, c in zip(targets, row) if c[0] == 'ok']
         miss = [f'{t:g}' for t, c in zip(targets, row) if c[0] != 'ok']
         if not got:
@@ -237,7 +241,8 @@ def main():
         if os.path.exists(path):
             data[name] = load(path)
         else:
-            print(f'  - {name}: no {path} (skipped)')
+            if name not in dict(OPTIONAL_RUNS):
+                print(f'  - {name}: no {path} (skipped)')
     if not data:
         raise SystemExit('no curve CSV found')
 
