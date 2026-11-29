@@ -84,3 +84,16 @@ cd ~/d2f && conda activate sdflow && FACE_SET=consensus MAX_PER_ATTR=100 METHODS
 2. h-Edit 在 512 的影像空間編輯，其他方法在 StyleGAN 的 latent 編輯再生成 1024；評審一律從輸出縮到 256，所以比較的是同一個解析度，但 h-Edit 的 VAE 損失會反映在區域保持和背景 PSNR（強度 0 那一點量出來的就是這部分）。
 3. 只用了 100 張 × 5 個屬性的子集（其他方法在同一子集上比）。
 4. SD v1.4 權重的授權是 CreativeML OpenRAIL-M。
+
+## 5. 全自動（等訓練跑完自動開始）
+
+`scripts/run_hedit_pipeline.sh` 先檢查 h-Edit 的 clone 和環境在不在（不用 GPU，馬上報錯），然後等
+`logs/stage2_ablation_final256`（訓練＋它的曲線）和其他訓練都結束，依序做：匯出 → 試跑 2 組 → 全部 →
+打分 h-Edit 和最終模型（每屬性前 100 張共識臉）。進度在 `logs/hedit_pipeline/status.txt`，中斷後重跑會接著做。
+
+```bash
+nohup bash scripts/run_hedit_pipeline.sh > hedit_pipeline.log 2>&1 &
+```
+
+其他方法在同一子集的曲線，在 baseline 檔案所在的機器跑 `MAX_PER_ATTR=100 FACE_SET=consensus bash scripts/run_heldout_curves.sh`，
+再把 `curves_consensus_cap100/` 的 CSV 放在一起出圖表。
