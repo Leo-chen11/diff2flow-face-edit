@@ -29,7 +29,9 @@ STRENGTHS=${STRENGTHS:-1.5 2.5 3.5 5 7.5 10 12.5 15}
 SCORE=${SCORE:-hedit ours_nocr}
 LOG=logs/hedit_pipeline
 mkdir -p "$LOG"
-status() { echo "$(date '+%F %T') $*" | tee -a "$LOG/status.txt"; }
+status() {   # a dry run prints only: status.txt is the real run's record
+    if [ "${DRY_RUN:-0}" = 1 ]; then echo "$(date '+%F %T') $*"; else echo "$(date '+%F %T') $*" | tee -a "$LOG/status.txt"; fi
+}
 
 CONDA_SH="$(conda info --base 2>/dev/null)/etc/profile.d/conda.sh"
 [ -f "$CONDA_SH" ] || [ "${DRY_RUN:-0}" = 1 ] \
