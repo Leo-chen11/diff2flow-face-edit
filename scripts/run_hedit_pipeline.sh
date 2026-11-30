@@ -39,7 +39,8 @@ CONDA_SH="$(conda info --base 2>/dev/null)/etc/profile.d/conda.sh"
 inenv() {   # inenv <env> <command...>: run in that conda environment
     local env=$1; shift
     if [ "${DRY_RUN:-0}" = 1 ]; then echo "   [$env] $*"; return 0; fi
-    ( source "$CONDA_SH" && conda activate "$env" && "$@" )
+    # set +u: conda's activate / deactivate hooks read unset variables (e.g. CONDA_BACKUP_CXX of gxx_linux-64)
+    ( set +u; source "$CONDA_SH" && conda activate "$env" && "$@" )
 }
 
 # checks that do not need the GPU, so a missing piece is found now and not after the wait
@@ -48,7 +49,7 @@ fail=0
     || { echo "!! no checkpoint $RUN/save_models/prior-$(printf '%07d' "$STEP")"; fail=1; }
 [ -f "$HEDIT_DIR/text-guided/inversion/p2p_h_edit.py" ] \
     || { echo "!! no h-Edit clone at $HEDIT_DIR (git clone https://github.com/nktoan/h-edit $HEDIT_DIR)"; fail=1; }
-( source "$CONDA_SH" 2>/dev/null && conda env list | awk '{print $1}' | grep -qx "$HENV" ) \
+( set +u; source "$CONDA_SH" 2>/dev/null && conda env list | awk '{print $1}' | grep -qx "$HENV" ) \
     || { echo "!! no conda environment $HENV (h-Edit's text-guided/environment_p2p.yaml)"; fail=1; }
 [ "$fail" = 1 ] && [ "${DRY_RUN:-0}" != 1 ] && exit 1
 
