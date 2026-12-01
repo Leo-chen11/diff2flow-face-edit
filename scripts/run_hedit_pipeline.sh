@@ -3,7 +3,7 @@
 #   0. wait   until the stage-2 queue logs/stage2_ablation_<WAIT_TAG> (training + its curves) and any other
 #             training have ended
 #   1. export the scored faces (this project's environment): editing_curves --method images --images_export
-#   2. smoke  h-Edit on the first 2 face x attribute entries, the time per edit printed (h-Edit's environment)
+#   2. smoke  h-Edit on the first entry of each attribute, the time per edit printed (h-Edit's environment)
 #   3. full   h-Edit on every entry (resumable: a rerun of this script continues where it stopped)
 #   4. score  h-Edit and our final model on the same faces (run_heldout_curves.sh, FACE_SET=consensus,
 #             MAX_PER_ATTR=<CAP>): output/curves_consensus_cap<CAP>/{hedit,ours_nocr}_off500.csv
@@ -84,9 +84,9 @@ inenv "$SENV" python -u -m scripts.editing_curves --checkpoint_dir "$RUN" --step
     || { status "!! export failed, see $LOG/1_export.log"; exit 1; }
 [ "${DRY_RUN:-0}" = 1 ] || status "   $(grep '^exported' "$LOG/1_export.log")"
 
-status "2/4 h-Edit smoke test (2 entries)"
+status "2/4 h-Edit smoke test (1 entry per attribute)"
 inenv "$HENV" python -u scripts/hedit_run.py --hedit_dir "$HEDIT_DIR" --images_dir "$IMAGES" --save_recon \
-    --strengths $STRENGTHS --limit 2 > "$LOG/2_smoke.log" 2>&1 \
+    --strengths $STRENGTHS --per_attr 1 > "$LOG/2_smoke.log" 2>&1 \
     || { status "!! h-Edit smoke test failed, see $LOG/2_smoke.log"; exit 1; }
 [ "${DRY_RUN:-0}" = 1 ] || status "   $(grep 's per edit' "$LOG/2_smoke.log" | tail -n 1)"
 

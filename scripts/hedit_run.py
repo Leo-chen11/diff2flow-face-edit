@@ -84,7 +84,11 @@ def main():
     p.add_argument('--model_id', default='CompVis/stable-diffusion-v1-4')
     p.add_argument('--prompts_json', default=None, help='replace PROMPTS: {attr: {add|remove: [src, tar, blend]}}')
     p.add_argument('--attributes', nargs='+', default=None, help='only these attributes (names)')
-    p.add_argument('--limit', type=int, default=None, help='only the first N manifest entries (a smoke test)')
+    p.add_argument('--limit', type=int, default=None, help='only the first N manifest entries')
+    p.add_argument('--per_attr', type=int, default=None,
+                   help='only the first N entries of each attribute (a smoke test that sees every attribute\'s '
+                        'prompts: the manifest lists the faces attribute by attribute, so --limit alone may '
+                        'see only one attribute)')
     p.add_argument('--save_recon', action='store_true', help='also write the VAE round trip as strength 0')
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--device', default='cuda:0')
@@ -105,6 +109,14 @@ def main():
     if args.prompts_json:
         prompts = {a: {k: tuple(v) for k, v in dv.items()} for a, dv in json.load(open(args.prompts_json)).items()}
     entries = [e for e in man['entries'] if args.attributes is None or e['attribute'] in args.attributes]
+    if args.per_attr:
+        seen_attr = {}
+        keep = []
+        for e in entries:
+            if seen_attr.get(e['attribute'], 0) < args.per_attr:
+                seen_attr[e['attribute']] = seen_attr.get(e['attribute'], 0) + 1
+                keep.append(e)
+        entries = keep
     if args.limit:
         entries = entries[:args.limit]
     bad = sorted({e['attribute'] for e in entries} - set(prompts))
