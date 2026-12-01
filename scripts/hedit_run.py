@@ -174,7 +174,9 @@ def main():
     pipe.scheduler = DDIMScheduler.from_config(args.model_id, subfolder='scheduler')
     pipe.scheduler.config.timestep_spacing = 'leading'
     pipe.scheduler.set_timesteps(args.steps)
-    default_procs = dict(pipe.unet.attn_processors)     # restored before each inversion (no stale controller)
+    # restored before each inversion (no stale controller). diffusers' set_attn_processor POPS the entries of the
+    # dict it is given, so it always gets a fresh copy
+    default_procs = dict(pipe.unet.attn_processors)
     after = args.steps - args.skip
 
     def save(x, path):
@@ -197,7 +199,7 @@ def main():
             save(w0, missing.pop(0.0))
         if not missing:
             continue
-        pipe.unet.set_attn_processor(default_procs)
+        pipe.unet.set_attn_processor(dict(default_procs))
         _, zs, wts, _ = inversion_forward_process_ddpm(pipe, w0, etas=1.0, prompt=src, cfg_scale_src=args.cfg_src,
                                                        num_inference_steps=args.steps, prog_bar=False)
         for s, path in sorted(missing.items()):
@@ -220,7 +222,7 @@ def main():
                                             is_ddim_inversion=False)
             save(edited, path)
             n_edits += 1
-        pipe.unet.set_attn_processor(default_procs)
+        pipe.unet.set_attn_processor(dict(default_procs))
         del controller
         torch.cuda.empty_cache()                         # as main_demo.py does after every image
         el = time.time() - t_all
