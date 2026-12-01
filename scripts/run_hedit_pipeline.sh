@@ -17,7 +17,8 @@
 #   STRENGTHS (the w_edit values, default hedit_run.py's), SCORE ("hedit ours_nocr")
 #
 # SOURCE=photo: the end-to-end check (docs/hedit_baseline.md, section 6) -- h-Edit gets the ORIGINAL photo
-#   (same faces and directions) at its default strength only (STRENGTHS default 7.5), into ./output/hedit_photo;
+#   (same faces and directions) at a weak, the default and a strong strength (STRENGTHS default 3.5 7.5 15:
+#   the input check and the end-to-end reading at three accuracies), into ./output/hedit_photo;
 #   h-Edit and our model are scored against the photo (ID_REF=photo: output/curves_consensus_cap<CAP>_e2e/);
 #   then scripts/e2e_table.py, when the main run's curves are there. It first waits for any other h-Edit
 #   pipeline to end, so it can be queued behind the main one:
@@ -34,7 +35,7 @@ SENV=${SENV:-sdflow}
 HENV=${HENV:-edit_p2p}
 SCORE=${SCORE:-hedit ours_nocr}
 if [ "$SOURCE" = photo ]; then
-    IMAGES=${IMAGES:-./output/hedit_photo}; STRENGTHS=${STRENGTHS:-7.5}; LOG=logs/hedit_pipeline_photo; ID_REF=photo
+    IMAGES=${IMAGES:-./output/hedit_photo}; STRENGTHS=${STRENGTHS:-3.5 7.5 15}; LOG=logs/hedit_pipeline_photo; ID_REF=photo
 else
     IMAGES=${IMAGES:-./output/hedit}; STRENGTHS=${STRENGTHS:-1.5 2.5 3.5 5 7.5 10 12.5 15}; LOG=logs/hedit_pipeline
     ID_REF=recon
@@ -121,7 +122,7 @@ inenv "$SENV" env RUN="$RUN" STEP="$STEP" FACE_SET=consensus MAX_PER_ATTR="$CAP"
 A=output/curves_consensus_cap$CAP
 if [ "$SOURCE" = photo ]; then
     if [ -f "$A/hedit_off500.csv" ]; then
-        inenv "$SENV" python -m scripts.e2e_table --a "$A" --b "${A}_e2e" --strength ${STRENGTHS%% *} > "$LOG/5_table.log" 2>&1 \
+        inenv "$SENV" python -m scripts.e2e_table --a "$A" --b "${A}_e2e" --strength $STRENGTHS > "$LOG/5_table.log" 2>&1 \
             && status "end-to-end table: ${A}_e2e/e2e_table.md" || status "note: e2e_table failed, see $LOG/5_table.log"
     else
         status "note: no $A/hedit_off500.csv yet (the main run): python -m scripts.e2e_table --a $A --b ${A}_e2e later"

@@ -106,7 +106,7 @@ nohup bash scripts/run_hedit_pipeline.sh > hedit_pipeline.log 2>&1 &
 2. **端到端**：所有方法跟原始照片比，在 h-Edit（照片輸入、7.5）達到的 R50 準確率下讀 ArcFace，並列出 e4e 上限（e4e 重建本身跟照片的 ArcFace：編輯 e4e latent 的方法最多只能保留到這裡）。
 
 ```bash
-SOURCE=photo WAIT_TAG= nohup bash scripts/run_hedit_pipeline.sh > hedit_photo.log 2>&1 &     # h-Edit（照片輸入）＋我們，等主流程跑完才開始
+SOURCE=photo WAIT_TAG= nohup bash scripts/run_hedit_pipeline.sh > hedit_photo.log 2>&1 &     # h-Edit（照片輸入，w_edit 3.5 / 7.5 / 15）＋我們，等主流程跑完才開始
 FACE_SET=consensus MAX_PER_ATTR=100 ID_REF=photo METHODS="sdflow5 styleflow adatrans gradctrl plugen deltaedit lt" bash scripts/run_heldout_curves.sh   # 其他方法
-python -m scripts.e2e_table --a output/curves_consensus_cap100 --b output/curves_consensus_cap100_e2e
+python -m scripts.e2e_table --a output/curves_consensus_cap100 --b output/curves_consensus_cap100_e2e --strength 3.5 7.5 15
 ```
