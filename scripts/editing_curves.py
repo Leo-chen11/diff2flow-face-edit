@@ -156,6 +156,13 @@ def class_mask(seg, classes):
     return torch.isin(seg, torch.tensor(classes, device=seg.device, dtype=seg.dtype)).float()
 
 
+def load_photo(ds, index, device):
+    """The original photo of test face `index` (the dataset's own file, full resolution) as (1, 3, H, W) in
+    [-1, 1]: the reference of --id_reference photo and the input of --images_source photo."""
+    path = os.path.join(ds.image_root, ds.image_list[index])
+    return (T.functional.to_tensor(Image.open(path).convert('RGB')) * 2 - 1)[None].to(device)
+
+
 def name(g):
     return ATTR_NAMES.get(g, f'attr{g}')
 
@@ -363,6 +370,18 @@ def main():
                         'score <dir>/edits/<attribute>/s<strength>/<face>.png, --scales being the strengths the editor '
                         'ran (its own units). A missing file stops the script (no face is silently dropped).')
     p.add_argument('--images_export', action='store_true', help='--method images: export the sources (see --images_dir)')
+    p.add_argument('--images_source', default='recon', choices=['recon', 'photo'],
+                   help='--images_export: what the image-space editor gets -- the e4e reconstruction every other '
+                        'method edits (recon, the main protocol), or the original photo (photo, the end-to-end '
+                        'check: score it with --id_reference photo). The faces and the requested directions are the '
+                        'same either way (both chosen from the reconstruction).')
+    p.add_argument('--id_reference', default='recon', choices=['recon', 'photo'],
+                   help='what the edit is compared with: the e4e reconstruction (recon, default: editing alone) or '
+                        'the original photo (photo: end to end, inversion included) -- for ArcFace / facenet, '
+                        'attribute preservation, region preservation and background PSNR. The faces and the requested '
+                        'directions stay those read from the reconstruction. With photo the CSV also has '
+                        'id_arc_ceiling: ArcFace of the e4e reconstruction itself to the photo, the most a method '
+                        'editing the e4e latent can reach.')
     p.add_argument('--max_faces_per_attr', type=int, default=None,
                    help='score only the first N faces of each attribute that pass the face-set rule (test order). The '
                         'same N gives every method the same faces: run the other methods with it too to compare '
@@ -589,9 +608,19 @@ def main():
             src_256 = resize_for_judge(src, (256, 256))
             sp = torch.sigmoid(indep_teacher(src_256)[0])[:, :40]
             sc_src = celeb_judge.scores(src_256)[:, :40] if celeb_judge is not None else None
-            src_id = indep_id.extract(src_256)
-            src_arc = arc.extract(src_256) if arc is not None else None
-            seg_src = parse_seg(bg_parser, src_256) if bg_parser is not None else None
+            batch_ids = [args.sample_offset + seen + b for b in range(img.size(0))]
+            # --id_reference: what every edit is compared with (the faces and directions stay the recon's)
+            ref_256, sp_ref, ceil_arc = src_256, sp, None
+            if args.id_reference == 'photo' or (img_export and args.images_source == 'photo'):
+                photos = torch.cat([load_photo(ds, i, src.device) for i in batch_ids])
+            if args.id_reference == 'photo':
+                ref_256 = resize_for_judge(photos, (256, 256))
+                sp_ref = torch.sigmoid(indep_teacher(ref_256)[0])[:, :40]
+            src_id = indep_id.extract(ref_256)
+            src_arc = arc.extract(ref_256) if arc is not None else None
+            if args.id_reference == 'photo' and arc is not None:
+                ceil_arc = (arc.extract(src_256) * src_arc).sum(1)
+            seg_src = parse_seg(bg_parser, ref_256) if bg_parser is not None else None
             # --direction_judge: whose reading of the source stands in for the user's request (the
             # direction, and which faces are clear enough to score). R50 by default; r18 for the swap
             # test of an inference rule that follows the request (--consistent_reading).
@@ -616,9 +645,9 @@ def main():
                 if not keep.any():
                     continue
                 if args.method == 'images':
-                    face_ids = [args.sample_offset + seen + b for b in range(keep.numel())]
+                    face_ids = batch_ids
                 if img_export:
-                    src512 = resize_for_judge(src, (512, 512))
+                    src512 = resize_for_judge(photos if args.images_source == 'photo' else src, (512, 512))
                     for b in torch.nonzero(keep).flatten().tolist():
                         fp = os.path.join(args.images_dir, 'sources', f'{face_ids[b]}.png')
                         if not os.path.exists(fp):
@@ -696,7 +725,7 @@ def main():
                         # (one unclear or the other side): there the direction is the direction judge's call
                         disagree = keep & ~both
                     idv = (src_id * indep_id.extract(f256)).sum(1)
-                    so, eo = sp[:, others], ep[:, others]
+                    so, eo = sp_ref[:, others], ep[:, others]
                     clear_o = (so > CLEAR_HI) | (so < CLEAR_LO)
                     same = ((so > 0.5) == (eo > 0.5)) & clear_o
                     pres = same.float().sum(1) / clear_o.float().sum(1).clamp(min=1)
@@ -707,7 +736,7 @@ def main():
                         _allowed = dilate_mask(torch.maximum(class_mask(seg_src, _cls),
                                                              class_mask(seg_e, _cls)), _dil)
                         _keep_px = 1.0 - _allowed
-                        _same = ((f256 - src_256).abs().amax(1, keepdim=True)
+                        _same = ((f256 - ref_256).abs().amax(1, keepdim=True)
                                  <= args.region_tol / 127.5).float()
                         _npx = _keep_px.sum((1, 2, 3))
                         _rp = (_same * _keep_px).sum((1, 2, 3)) / _npx.clamp(min=1)
@@ -715,7 +744,7 @@ def main():
                         _head = dilate_mask(torch.maximum(class_mask(seg_src, _HEAD),
                                                           class_mask(seg_e, _HEAD)), 4)
                         _out = 1.0 - _head
-                        _mse = (((f256 - src_256).pow(2) * _out).sum((1, 2, 3))
+                        _mse = (((f256 - ref_256).pow(2) * _out).sum((1, 2, 3))
                                 / (_out.sum((1, 2, 3)) * 3).clamp(min=1e-6))
                         _ok_bg = keep & (_out.sum((1, 2, 3)) > 100)     # some background visible
                         r['bg_mse'] += _mse[_ok_bg].tolist()
@@ -725,6 +754,8 @@ def main():
                     r['pres'] += pres[keep].tolist()
                     if arc is not None:
                         r['id_arc'] += (src_arc * arc.extract(f256)).sum(1)[keep].tolist()
+                    if ceil_arc is not None:
+                        r['ceil'] += ceil_arc[keep].tolist()
                     if sc_src is not None:
                         r['celeb'] += c_ok[both].float().tolist()
                         r['cons_r50'] += ok[both].float().tolist()
@@ -734,6 +765,7 @@ def main():
     if img_export:
         man = os.path.join(args.images_dir, 'manifest.json')
         json.dump({'face_set': args.face_set, 'sample_offset': args.sample_offset, 'num_samples': seen,
+                   'source': args.images_source,
                    'max_faces_per_attr': args.max_faces_per_attr, 'direction_judge': args.direction_judge,
                    'source_size': 512, 'entries': img_entries}, open(man, 'w'), indent=1)
         per = defaultdict(int)
@@ -765,14 +797,16 @@ def main():
                          'n_celeb': len(r['celeb']),
                          'region_preserve': float(np.mean(r['region'])) if r['region'] else float('nan'),
                          'bg_psnr': float(np.mean(r['bg_psnr'])) if r['bg_psnr'] else float('nan'),
-                         'bg_mse': float(np.mean(r['bg_mse'])) if r['bg_mse'] else float('nan')})
+                         'bg_mse': float(np.mean(r['bg_mse'])) if r['bg_mse'] else float('nan'),
+                         **({'id_arc_ceiling': float(np.mean(r['ceil']))} if r['ceil'] else {})})
     for sc in args.scales:
         per = [x for x in rows if x['strength'] == sc]
         if len(per) == len(attrs):
             rows.append({'attribute': 'All', 'strength': sc,
                          **{k: float(np.mean([x[k] for x in per]))
                             for k in ('target_success', 'effective_success', 'id_sim_real', 'preserve_acc',
-                                      'celeb_success', 'id_arc', 'region_preserve', 'bg_psnr', 'bg_mse')},
+                                      'celeb_success', 'id_arc', 'region_preserve', 'bg_psnr', 'bg_mse')
+                            + (('id_arc_ceiling',) if 'id_arc_ceiling' in per[0] else ())},
                          **{k: float(np.nanmean([x[k] for x in per])) if not all(np.isnan(x[k]) for x in per)
                             else float('nan') for k in ('cons_r50_success', 'dis_r50_success')},
                          'n_disagree': sum(x['n_disagree'] for x in per),
@@ -823,6 +857,7 @@ def main():
                               'plugen_others': args.plugen_others if args.method == 'plugen' else None,
                               'plugen_mode': args.plugen_mode if args.method == 'plugen' else None,
                               'images_dir': args.images_dir if args.method == 'images' else None,
+                              'id_reference': args.id_reference,
                               'max_faces_per_attr': args.max_faces_per_attr},
                    'rows': rows}, f, indent=2)
     print(f'saved {path}\nplot: python evaluation/plot_strength_curves.py --run NAME={path} '

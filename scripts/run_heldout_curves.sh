@@ -40,9 +40,11 @@ if [ "$FACE_SET" = consensus ]; then OUT=${OUT:-output/curves_consensus}; else O
 # MAX_PER_ATTR=N: only the first N faces of each attribute (every method the same faces), the subset a slow
 # image-space editor (h-Edit, scripts/hedit_run.py) is scored on; its curves go to <OUT>_capN
 if [ -n "${MAX_PER_ATTR:-}" ]; then OUT=${OUT}_cap$MAX_PER_ATTR; fi
+# ID_REF=photo: every edit compared with the original photo (end to end, the e4e inversion included); <OUT>_e2e
+if [ "${ID_REF:-recon}" = photo ]; then OUT=${OUT}_e2e; fi
 METHODS=${METHODS:-ours_nocr sdflow5 styleflow adatrans gradctrl plugen deltaedit lt}
 J="--independent_attr_weights ./data/r50_celebahq_eval.pth --independent_attr_backbone r50"
-H="--sample_offset 500 --num_samples 500 --face_set $FACE_SET${MAX_PER_ATTR:+ --max_faces_per_attr $MAX_PER_ATTR}"
+H="--sample_offset 500 --num_samples 500 --face_set $FACE_SET${MAX_PER_ATTR:+ --max_faces_per_attr $MAX_PER_ATTR} --id_reference ${ID_REF:-recon}"
 mkdir -p "$OUT"
 
 ROUNDS=${ROUNDS:-3}     # coverage rounds per method (scripts/ladder_check.py suggest); 0 = off

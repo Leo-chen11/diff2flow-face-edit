@@ -15,19 +15,30 @@
 # Environment: RUN STEP (our final model; default the final256 run at 130000), WAIT_TAG (final256; empty = no
 #   wait), HEDIT_DIR (~/h-edit), IMAGES (./output/hedit), CAP (100), SENV (sdflow), HENV (edit_p2p),
 #   STRENGTHS (the w_edit values, default hedit_run.py's), SCORE ("hedit ours_nocr")
+#
+# SOURCE=photo: the end-to-end check (docs/hedit_baseline.md, section 6) -- h-Edit gets the ORIGINAL photo
+#   (same faces and directions) at its default strength only (STRENGTHS default 7.5), into ./output/hedit_photo;
+#   h-Edit and our model are scored against the photo (ID_REF=photo: output/curves_consensus_cap<CAP>_e2e/);
+#   then scripts/e2e_table.py, when the main run's curves are there. It first waits for any other h-Edit
+#   pipeline to end, so it can be queued behind the main one:
+#     SOURCE=photo WAIT_TAG= nohup bash scripts/run_hedit_pipeline.sh > hedit_photo.log 2>&1 &
 set -uo pipefail
 cd "$(dirname "$0")/.."
 RUN=${RUN:-output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long_abl_custom_s1_final256}
 STEP=${STEP:-130000}
 WAIT_TAG=${WAIT_TAG-final256}
 HEDIT_DIR=${HEDIT_DIR:-$HOME/h-edit}
-IMAGES=${IMAGES:-./output/hedit}
+SOURCE=${SOURCE:-recon}
 CAP=${CAP:-100}
 SENV=${SENV:-sdflow}
 HENV=${HENV:-edit_p2p}
-STRENGTHS=${STRENGTHS:-1.5 2.5 3.5 5 7.5 10 12.5 15}
 SCORE=${SCORE:-hedit ours_nocr}
-LOG=logs/hedit_pipeline
+if [ "$SOURCE" = photo ]; then
+    IMAGES=${IMAGES:-./output/hedit_photo}; STRENGTHS=${STRENGTHS:-7.5}; LOG=logs/hedit_pipeline_photo; ID_REF=photo
+else
+    IMAGES=${IMAGES:-./output/hedit}; STRENGTHS=${STRENGTHS:-1.5 2.5 3.5 5 7.5 10 12.5 15}; LOG=logs/hedit_pipeline
+    ID_REF=recon
+fi
 mkdir -p "$LOG"
 status() {   # a dry run prints only: status.txt is the real run's record
     if [ "${DRY_RUN:-0}" = 1 ]; then echo "$(date '+%F %T') $*"; else echo "$(date '+%F %T') $*" | tee -a "$LOG/status.txt"; fi
@@ -59,6 +70,13 @@ if [ -n "$WAIT_TAG" ] && [ "${DRY_RUN:-0}" != 1 ]; then
         sleep 600
     done
 fi
+if [ "${DRY_RUN:-0}" != 1 ]; then
+    # another h-Edit pipeline (the main one, when this is the photo check) runs first
+    while pgrep -f "scripts/run_hedit_pipeline.sh" | grep -vx "$$" > /dev/null || pgrep -f "scripts/hedit_run.py" > /dev/null; do
+        status "another h-Edit pipeline is running: waiting"
+        sleep 600
+    done
+fi
 if [ "${DRY_RUN:-0}" != 1 ] && command -v nvidia-smi > /dev/null; then
     # and until the GPU is (nearly) empty: h-Edit holds SD v1.4 in fp32 and full 64x64 attention maps,
     # about 10-13 GB at its peak; anything else still on the card (an eval, another user) could make it run out
@@ -80,7 +98,7 @@ status "1/4 export the faces ($CAP per attribute, consensus, held-out)"
 inenv "$SENV" python -u -m scripts.editing_curves --checkpoint_dir "$RUN" --step "$STEP" \
     --independent_attr_weights ./data/r50_celebahq_eval.pth --independent_attr_backbone r50 \
     --face_set consensus --sample_offset 500 --num_samples 500 --max_faces_per_attr "$CAP" \
-    --method images --images_export --images_dir "$IMAGES" > "$LOG/1_export.log" 2>&1 \
+    --method images --images_export --images_source "$SOURCE" --images_dir "$IMAGES" > "$LOG/1_export.log" 2>&1 \
     || { status "!! export failed, see $LOG/1_export.log"; exit 1; }
 [ "${DRY_RUN:-0}" = 1 ] || status "   $(grep '^exported' "$LOG/1_export.log")"
 
@@ -97,7 +115,18 @@ inenv "$HENV" python -u scripts/hedit_run.py --hedit_dir "$HEDIT_DIR" --images_d
 [ "${DRY_RUN:-0}" = 1 ] || status "   $(tail -n 1 "$LOG/3_full.log")"
 
 status "4/4 score: $SCORE (consensus, first $CAP faces per attribute)"
-inenv "$SENV" env RUN="$RUN" STEP="$STEP" FACE_SET=consensus MAX_PER_ATTR="$CAP" METHODS="$SCORE" \
+inenv "$SENV" env RUN="$RUN" STEP="$STEP" FACE_SET=consensus MAX_PER_ATTR="$CAP" METHODS="$SCORE" ID_REF="$ID_REF" \
     HEDIT_DIR="$IMAGES" HEDIT_SCALES="0 $STRENGTHS" bash scripts/run_heldout_curves.sh > "$LOG/4_score.log" 2>&1 \
     || status "note: run_heldout_curves.sh returned an error, see $LOG/4_score.log"
-status "done: curves in output/curves_consensus_cap$CAP/ (the other methods: run_heldout_curves.sh with MAX_PER_ATTR=$CAP where their files are)"
+A=output/curves_consensus_cap$CAP
+if [ "$SOURCE" = photo ]; then
+    if [ -f "$A/hedit_off500.csv" ]; then
+        inenv "$SENV" python -m scripts.e2e_table --a "$A" --b "${A}_e2e" --strength ${STRENGTHS%% *} > "$LOG/5_table.log" 2>&1 \
+            && status "end-to-end table: ${A}_e2e/e2e_table.md" || status "note: e2e_table failed, see $LOG/5_table.log"
+    else
+        status "note: no $A/hedit_off500.csv yet (the main run): python -m scripts.e2e_table --a $A --b ${A}_e2e later"
+    fi
+    status "done: curves in ${A}_e2e/ (the other methods: run_heldout_curves.sh with MAX_PER_ATTR=$CAP ID_REF=photo)"
+else
+    status "done: curves in $A/ (the other methods: run_heldout_curves.sh with MAX_PER_ATTR=$CAP where their files are)"
+fi
