@@ -102,11 +102,11 @@ nohup bash scripts/run_hedit_pipeline.sh > hedit_pipeline.log 2>&1 &
 
 主表（協議 A）所有方法都編輯 e4e 重建圖、跟重建圖比，量的是純粹的編輯能力。另外補兩個檢查（協議 B，`--id_reference photo`，全部跟**原始照片**比；臉和要求方向都跟 A 相同）：
 
-1. **重建圖當輸入有沒有讓 h-Edit 吃虧**：h-Edit 在預設強度 7.5，分別以重建圖（A）和原始照片（B）為輸入，各自跟自己的輸入比。
-2. **端到端**：所有方法跟原始照片比，在 h-Edit（照片輸入、7.5）達到的 R50 準確率下讀 ArcFace，並列出 e4e 上限（e4e 重建本身跟照片的 ArcFace：編輯 e4e latent 的方法最多只能保留到這裡）。
+1. **重建圖當輸入有沒有讓 h-Edit 吃虧**：h-Edit 在每個強度，分別以重建圖（A）和原始照片（B）為輸入，各自跟自己的輸入比。
+2. **端到端**：所有方法（包含 h-Edit，照片輸入、完整 8 個強度）跟原始照片比，跟主表一樣讀 R50 40–95% 共 7 點，讀不到的點列出原因；並列出 e4e 上限（e4e 重建本身跟照片的 ArcFace：編輯 e4e latent 的方法最多只能保留到這裡）。
 
 ```bash
-SOURCE=photo WAIT_TAG= nohup bash scripts/run_hedit_pipeline.sh > hedit_photo.log 2>&1 &     # h-Edit（照片輸入，w_edit 3.5 / 7.5 / 15）＋我們，等主流程跑完才開始
+SOURCE=photo WAIT_TAG= nohup bash scripts/run_hedit_pipeline.sh > hedit_photo.log 2>&1 &     # h-Edit（照片輸入，跟主流程同樣 8 個強度）＋我們，等主流程跑完才開始
 FACE_SET=consensus MAX_PER_ATTR=100 ID_REF=photo METHODS="sdflow5 styleflow adatrans gradctrl plugen deltaedit lt" bash scripts/run_heldout_curves.sh   # 其他方法
-python -m scripts.e2e_table --a output/curves_consensus_cap100 --b output/curves_consensus_cap100_e2e --strength 3.5 7.5 15
+python -m scripts.e2e_table --a output/curves_consensus_cap100 --b output/curves_consensus_cap100_e2e
 ```
