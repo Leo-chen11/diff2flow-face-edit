@@ -19,10 +19,12 @@ h-Edit：Nguyen et al., *h-Edit: Effective and Flexible Diffusion-Based Editing 
 | 屬性 | 加上（來源 → 目標） | 移除 |
 |---|---|---|
 | Male | a photo of a woman → a photo of a man | 反過來 |
-| Young | a photo of an old person → a photo of a young person | 反過來 |
-| Smiling | a photo of a serious person → a photo of a smiling person | 反過來 |
-| Eyeglasses | a photo of a person → a photo of a person with eyeglasses | 拿掉 with eyeglasses |
-| Bangs | a photo of a person → a photo of a person with bangs | 拿掉 with bangs |
+| Young | a photo of an old {s} → a photo of a young {s} | 反過來 |
+| Smiling | a photo of a serious {s} → a photo of a smiling {s} | 反過來 |
+| Eyeglasses | a photo of a {s} → a photo of a {s} with eyeglasses | 拿掉 with eyeglasses |
+| Bangs | a photo of a {s} → a photo of a {s} with bangs | 拿掉 with bangs |
+
+`{s}` 是這張臉的性別名詞（man / woman），由決定要求方向的同一個 R50 讀值給出（寫在 manifest 裡）。理由：P2P / h-Edit 的來源提示詞本來就是**原圖的描述**（PIE-Bench 每張圖都附描述），而第一版用中性的 person 時，SD 的先驗會連性別一起改（短髮男性加瀏海變成女性），這是任何其他方法都不會被要求承擔的風險。
 
 移除不用寫否定句（P2P 不擅長 "without"）：h-Edit 的更新是「目標提示的分數減掉來源提示的分數」，來源有、目標沒有的詞自然被減掉。
 

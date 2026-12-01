@@ -45,17 +45,20 @@ import sys
 import time
 
 
-PROMPTS = {   # attribute -> direction -> (source prompt, target prompt, "source_blend_word target_blend_word")
+PROMPTS = {   # attribute -> direction -> (source prompt, target prompt, "source_blend_word target_blend_word");
+    # {s} = the face's subject noun (man / woman, from the manifest): the source prompt is a caption of the source
+    # image, as in the method's own benchmark. A gender-free "person" let Stable Diffusion's prior change the
+    # gender with the attribute (a man given bangs became a woman), which no other method is asked to risk.
     'Male': {'add': ('a photo of a woman', 'a photo of a man', 'woman man'),
              'remove': ('a photo of a man', 'a photo of a woman', 'man woman')},
-    'Young': {'add': ('a photo of an old person', 'a photo of a young person', 'person person'),
-              'remove': ('a photo of a young person', 'a photo of an old person', 'person person')},
-    'Smiling': {'add': ('a photo of a serious person', 'a photo of a smiling person', 'person person'),
-                'remove': ('a photo of a smiling person', 'a photo of a serious person', 'person person')},
-    'Eyeglasses': {'add': ('a photo of a person', 'a photo of a person with eyeglasses', 'person person'),
-                   'remove': ('a photo of a person with eyeglasses', 'a photo of a person', 'person person')},
-    'Bangs': {'add': ('a photo of a person', 'a photo of a person with bangs', 'person person'),
-              'remove': ('a photo of a person with bangs', 'a photo of a person', 'person person')},
+    'Young': {'add': ('a photo of an old {s}', 'a photo of a young {s}', '{s} {s}'),
+              'remove': ('a photo of a young {s}', 'a photo of an old {s}', '{s} {s}')},
+    'Smiling': {'add': ('a photo of a serious {s}', 'a photo of a smiling {s}', '{s} {s}'),
+                'remove': ('a photo of a smiling {s}', 'a photo of a serious {s}', '{s} {s}')},
+    'Eyeglasses': {'add': ('a photo of a {s}', 'a photo of a {s} with eyeglasses', '{s} {s}'),
+                   'remove': ('a photo of a {s} with eyeglasses', 'a photo of a {s}', '{s} {s}')},
+    'Bangs': {'add': ('a photo of a {s}', 'a photo of a {s} with bangs', '{s} {s}'),
+              'remove': ('a photo of a {s} with bangs', 'a photo of a {s}', '{s} {s}')},
 }
 
 
@@ -122,6 +125,9 @@ def main():
     bad = sorted({e['attribute'] for e in entries} - set(prompts))
     if bad:
         raise SystemExit(f'no prompts for {bad}')
+    if any('subject' not in e for e in entries) and '{s}' in json.dumps(prompts):
+        raise SystemExit(f'{man_path} has no subject per face (an older export): export the faces again '
+                         f'(scripts/editing_curves.py --method images --images_export)')
     for s in args.strengths:
         if not (args.cfg_src <= max(args.cfg_src, args.orig_ratio * s) < s):
             print(f'[warn] w_edit {fmt(s)}: w^_orig = {fmt(max(args.cfg_src, args.orig_ratio * s))} breaks the '
@@ -188,7 +194,7 @@ def main():
 
     t_all, n_edits = time.time(), 0
     for k, (e, missing) in enumerate(todo):
-        src, tar, blend = prompts[e['attribute']][e['direction']]
+        src, tar, blend = (x.replace('{s}', e['subject']) for x in prompts[e['attribute']][e['direction']])
         blended_word = blend.split(' ')
         t0 = time.time()
         torch.manual_seed(entry_seed(args.seed, e['face'], e['attribute']))

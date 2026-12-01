@@ -652,8 +652,12 @@ def main():
                         fp = os.path.join(args.images_dir, 'sources', f'{face_ids[b]}.png')
                         if not os.path.exists(fp):
                             T.functional.to_pil_image(((src512[b].float().cpu() + 1) / 2).clamp(0, 1)).save(fp)
+                        # subject: the source caption's noun for a text-guided editor (its source prompt
+                        # describes the source image), from the same R50 reading that sets the request
                         img_entries.append({'face': face_ids[b], 'attribute': name(g), 'attr_index': g,
-                                            'direction': 'add' if float(d[b]) > 0 else 'remove'})
+                                            'direction': 'add' if float(d[b]) > 0 else 'remove',
+                                            'male_r50': round(float(sp[b, 20]), 3),
+                                            'subject': 'man' if float(sp[b, 20]) > 0.5 else 'woman'})
                     continue
                 others = [j for j in (attrs if args.preserve_set == 'edited' else range(40)) if j != g]
                 for sc in args.scales:
