@@ -76,6 +76,11 @@ def main():
         pts = all_row(d)
         c = [r['id_arc_ceiling'] for r in d.get('All', {}).values() if r.get('id_arc_ceiling') is not None]
         ceil = '-- (no inversion)' if name == 'h-Edit' else f(sum(c) / len(c) if c else None)
+        if name == 'h-Edit' and sum(1 for q in pts if q[0] > 0) < 3:
+            # only a few strengths measured (e.g. the default 7.5): a 7-point row would interpolate across the
+            # gap between them and strength 0; it is read at its own points instead (section 3)
+            lines.append(f'| {name} | {ceil} | ' + ' | '.join(['(see 3)'] * len(args.targets)) + ' |')
+            continue
         cells = []
         for t in args.targets:
             st, s, r50, r18, arc, note = ladder(pts, t / 100, 1)
@@ -91,6 +96,26 @@ def main():
               'strengths around it), exactly as in the main table. B compares every edit with the original photo, so '
               'a method editing the e4e latent cannot keep more identity than the e4e reconstruction itself (the '
               'ceiling column; the same faces for every method).']
+
+    # 3. at h-Edit's own measured points (photo input): every method at the R50 accuracy h-Edit reaches there
+    hpts = [q for q in all_row(db) if q[0] > 0]
+    for hs, hacc, hr18, harc in hpts:
+        lines += ['', f'## 3. At h-Edit\'s own point: w_edit {hs:g} from the photo, R50 {hacc * 100:.1f}%', '',
+                  '| method | ArcFace to the photo (B) | e4e ceiling | ArcFace to the reconstruction (A) |',
+                  '|---|---|---|---|', f'| h-Edit | **{harc:.3f}** | -- (no inversion) | -- |']
+        for name, fn in runs_for('nocr'):
+            if name == 'h-Edit':
+                continue
+            pb_, pa_ = os.path.join(args.b, fn), os.path.join(args.a, fn)
+            if not os.path.exists(pb_):
+                lines.append(f'| {name} | (not run) | | |')
+                continue
+            d = load(pb_)
+            cb = ladder(all_row(d), hacc, 1)
+            ca = ladder(all_row(load(pa_)), hacc, 1) if os.path.exists(pa_) else None
+            c = [r['id_arc_ceiling'] for r in d.get('All', {}).values() if r.get('id_arc_ceiling') is not None]
+            lines.append(f'| {name} | {f(cb[4]) if cb[0] == "ok" else "-- (" + cb[0] + ")"} | '
+                         f'{f(sum(c) / len(c) if c else None)} | {f(ca[4]) if ca and ca[0] == "ok" else "--"} |')
     text = '\n'.join(lines) + '\n'
     print(text)
     out = args.out or os.path.join(args.b, 'e2e_table.md')
