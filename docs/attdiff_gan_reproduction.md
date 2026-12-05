@@ -117,3 +117,28 @@ cd ~/d2f && conda activate sdflow && CELEBAMASK=<CelebAMask-HQ 資料夾> PARTIT
 * 各任務差幾個 FID 點、正負不一：量尺一致。
 * 全部偏同一個方向、差很多：FID 的參考集或實作不同，改用 `--fid_ref all_test` 再打一次分比較。
 * 「below our smallest scale / not reached」：論文的 Acc 落在我們 scale 範圍外，用 `SCALES` 加小或加大的值重跑（已做完的會跳過）。
+
+## 9. 全自動一包（`scripts/run_attdiff_all.sh`）
+
+一行指令跑完全部，中斷後同一行重跑會接著做：
+
+```bash
+cd ~/d2f && conda activate sdflow && CELEBAMASK="<CelebAMask-HQ資料夾>" PARTITION="<list_eval_partition.txt>" nohup bash scripts/run_attdiff_all.sh > attdiff_all.log 2>&1 &
+```
+
+進度在 `logs/attdiff_all/status.txt`，最後的報告在 `output/attdiff_gan/REPORT.md`（每個階段完成、或在關卡停下時都會更新）。
+
+所有自動決定都由 `scripts/attdiff_gan_report.py` 裡**事先寫死的規則**做，規則只會處理量法和流程，**不會因為 AttDiff-GAN 的結果去改它的設定**：
+
+| 情況 | 自動處理 |
+|---|---|
+| 判準 | 第一次啟動時寫入 `criteria.json`（有時間戳），之後不再覆寫 |
+| 判定器在真實測試圖平均 < 90% | 停下（Acc 無法跟論文比） |
+| 論文的 Acc 落在 DiffAE 強度範圍外 | 自動補小或大的強度重跑，最多 2 次 |
+| FID 參考集 | 兩種都算，**只用 DiffAE 校準**選跟論文較接近的那個，寫進 `protocol.json`，在 AttDiff-GAN 打分之前就固定 |
+| 訓練出現 NaN | 停下（保留最後正常的 checkpoint） |
+| 訓練後 smoke 編輯平均 Acc < 50% | 停下，不浪費 15 小時編輯（訓練失敗，要人看） |
+| 主結果出來後 | 自動跑 3 個敏感度實驗（α 1.0、不加遮罩、不用 EMA） |
+| `EXTRA=1` | 另外重新訓練「一定翻轉」和第二個種子 |
+
+停下來的時候 `status.txt` 最後一行會寫原因和要看哪個 log。

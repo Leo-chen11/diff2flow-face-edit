@@ -73,6 +73,7 @@ def main():
     ap.add_argument('--fid_ref', default='target_test', choices=['target_test', 'all_test'],
                     help='real images of the FID: test images with the target attribute (default) or all test images')
     ap.add_argument('--batch', type=int, default=50)
+    ap.add_argument('--suffix', default='', help='appended to the scores_<fid_ref> file names')
     ap.add_argument('--method', default='attdiff', choices=['attdiff', 'diffae'],
                     help='which paper row to print beside ours (diffae: scripts/diffae_baseline_edit.py output)')
     args = ap.parse_args()
@@ -172,9 +173,10 @@ def main():
            + ', '.join(f'{t} {a:.1%}' for t, a in zip(TAGS, acc_real)) + '.']
     text = '\n'.join(md) + '\n'
     print('\n' + text)
-    open(os.path.join(args.edits, f'scores_{args.fid_ref}.md'), 'w').write(text)
-    json.dump(results, open(os.path.join(args.edits, f'scores_{args.fid_ref}.json'), 'w'), indent=1)
-    print(f'saved {os.path.join(args.edits, f"scores_{args.fid_ref}.md")}')
+    name = f'scores_{args.fid_ref}{args.suffix}'
+    open(os.path.join(args.edits, name + '.md'), 'w').write(text)
+    json.dump(results, open(os.path.join(args.edits, name + '.json'), 'w'), indent=1)
+    print(f'saved {os.path.join(args.edits, name + ".md")}')
 
 
 if __name__ == '__main__':

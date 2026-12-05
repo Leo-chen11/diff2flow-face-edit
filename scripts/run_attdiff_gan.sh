@@ -16,7 +16,7 @@
 #   WAIT (1: first wait until no other training / h-Edit run is going and the GPU is nearly empty)
 #
 # BASELINE=diffae: steps 1-3, then DiffAE's own editing on the same protocol at several scales (SCALES, default
-#   "0.2 0.3 0.4 0.5"), scored and compared with the DiffAE row of the paper's Table II at the paper's accuracy
+#   "0.2 0.3 0.4 0.5"), scored (FID_REFS, default target_test) and compared with the DiffAE row of the paper's Table II at the paper's accuracy
 #   (scripts/diffae_baseline_edit.py): the check that our split, judge and FID measure like the paper's.
 #   Two launches (e.g. the baseline, then the main run) run one after the other (a lock file).
 # Run it in this project's Python environment (e.g. conda activate sdflow).
@@ -96,14 +96,18 @@ if [ "${BASELINE:-}" = diffae ]; then
     python -u -m scripts.diffae_baseline_edit --data_root "$DATA" --diffae_dir "$DIFFAE_DIR" --scales $SCALES \
         --out "$BOUT" $EDIT_ARGS >> "$LOG/B1_diffae_edit.log" 2>&1 \
         || { status "!! DiffAE baseline editing stopped, see $LOG/B1_diffae_edit.log (rerun to continue)"; exit 1; }
-    for s in $SCALES; do
-        sd="$BOUT/s$(LC_NUMERIC=C printf '%g' "$s")"
-        status "B2 score $sd"
-        python -u -m scripts.attdiff_gan_eval --edits "$sd" --data_root "$DATA" --judge "$JUDGE" --method diffae \
-            > "$LOG/B2_score_$(basename "$sd").log" 2>&1 || { status "!! scoring $sd failed"; exit 1; }
+    for ref in ${FID_REFS:-target_test}; do
+        for s in $SCALES; do
+            sd="$BOUT/s$(LC_NUMERIC=C printf '%g' "$s")"
+            [ -f "$sd/scores_$ref.json" ] && [ "$sd/scores_$ref.json" -nt "$sd/latent" ] && continue
+            status "B2 score $sd ($ref)"
+            python -u -m scripts.attdiff_gan_eval --edits "$sd" --data_root "$DATA" --judge "$JUDGE" --method diffae \
+                --fid_ref "$ref" > "$LOG/B2_score_$(basename "$sd")_$ref.log" 2>&1 || { status "!! scoring $sd failed"; exit 1; }
+        done
+        python -u -m scripts.diffae_baseline_edit --summarize --scales $SCALES --out "$BOUT" --fid_ref "$ref" \
+            > "$LOG/B3_calibration_$ref.log" 2>&1 \
+            && status "calibration: $BOUT/calibration_$ref.md" || { status "!! summary failed, see $LOG/B3_calibration_$ref.log"; exit 1; }
     done
-    python -u -m scripts.diffae_baseline_edit --summarize --scales $SCALES --out "$BOUT" > "$LOG/B3_calibration.log" 2>&1 \
-        && status "done: $BOUT/calibration_target_test.md" || status "!! summary failed, see $LOG/B3_calibration.log"
     exit 0
 fi
 
@@ -126,6 +130,7 @@ EDITS=$(grep '^done: ' "$LOG/6_edit.log" | tail -n 1 | cut -d' ' -f2)
 stop_if 6
 
 status "7/7 score $EDITS"
-python -u -m scripts.attdiff_gan_eval --edits "$EDITS" --data_root "$DATA" --judge "$JUDGE" > "$LOG/7_score.log" 2>&1 \
-    || { status "!! scoring failed, see $LOG/7_score.log"; exit 1; }
-status "done: $EDITS/scores_target_test.md"
+FID_REF=${FID_REF:-target_test}
+python -u -m scripts.attdiff_gan_eval --edits "$EDITS" --data_root "$DATA" --judge "$JUDGE" --fid_ref "$FID_REF" \
+    > "$LOG/7_score.log" 2>&1 || { status "!! scoring failed, see $LOG/7_score.log"; exit 1; }
+status "done: $EDITS/scores_$FID_REF.md"

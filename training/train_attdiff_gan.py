@@ -305,6 +305,9 @@ def main():
         l_cls = F.binary_cross_entropy_with_logits(logits, target)
         l_adv = g_loss_fn(args.gan_loss, D(f_trg, i, jt)) + g_loss_fn(args.gan_loss, D(f_cyc, i, j))
         l_g = args.w_rec * l_rec + args.w_adv * l_adv + args.w_cls * l_cls
+        if not torch.isfinite(l_g):
+            raise SystemExit(f'non-finite generator loss at step {step + 1} (rec {float(l_rec):.4g} adv '
+                             f'{float(l_adv):.4g} cls {float(l_cls):.4g}); {last} holds the last good state')
         opt_g.zero_grad(set_to_none=True)
         l_g.backward()
         opt_g.step()

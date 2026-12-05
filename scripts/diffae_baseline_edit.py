@@ -58,7 +58,7 @@ def summarize(out, scales, fid_ref):
         lines.append(f'| {n} | {pf:.2f} / {pa:.2f} | ' + ' | '.join(cells) + ' |')
     lines += ['', '## At the paper\'s accuracy (our FID read on our scale curve, first crossing)', '',
               '| task | paper Acc | paper FID | our FID at that Acc | difference |', '|---|---|---|---|---|']
-    diffs = []
+    diffs, per_task, need_smaller, need_larger = [], {}, False, False
     for k, n in enumerate(names[:-1]):
         pf, pa = PAPER_DIFFAE['latent'][k]
         curve = [(pts[s][n]['acc'], pts[s][n]['fid']) for s in sorted(pts) if pts[s].get(n)]
@@ -68,12 +68,16 @@ def summarize(out, scales, fid_ref):
                 val = f0 + (pa - a0) / (a1 - a0) * (f1 - f0)
                 break
         if val is None and curve and curve[0][0] >= pa:
-            note = f'below our smallest scale (Acc {curve[0][0]:.1f} already): add a smaller scale'
+            note, st = f'below our smallest scale (Acc {curve[0][0]:.1f} already): add a smaller scale', 'below'
+            need_smaller = True
         elif val is None:
             note = f'not reached (our max Acc {max(a for a, _ in curve):.1f}): add a larger scale' if curve else 'no data'
+            st = 'not_reached' if curve else 'no_data'
+            need_larger = need_larger or bool(curve)
         else:
             diffs.append(val - pf)
-            note = f'{val - pf:+.2f}'
+            note, st = f'{val - pf:+.2f}', 'ok'
+        per_task[n] = {'paper_acc': pa, 'paper_fid': pf, 'our_fid': val, 'status': st}
         lines.append(f'| {n} | {pa:.2f} | {pf:.2f} | {"--" if val is None else f"{val:.2f}"} | {note} |')
     if diffs:
         lines += ['', f'Mean FID difference over the {len(diffs)} tasks read: {sum(diffs) / len(diffs):+.2f} '
@@ -84,6 +88,11 @@ def summarize(out, scales, fid_ref):
     text = '\n'.join(lines) + '\n'
     print(text)
     open(os.path.join(out, f'calibration_{fid_ref}.md'), 'w').write(text)
+    json.dump({'fid_ref': fid_ref, 'scales': sorted(pts), 'tasks': per_task, 'n_read': len(diffs),
+               'mean_diff': sum(diffs) / len(diffs) if diffs else None,
+               'mean_abs_diff': sum(abs(d) for d in diffs) / len(diffs) if diffs else None,
+               'need_smaller': need_smaller, 'need_larger': need_larger},
+              open(os.path.join(out, f'calibration_{fid_ref}.json'), 'w'), indent=1)
     print(f'saved {os.path.join(out, f"calibration_{fid_ref}.md")}')
 
 
