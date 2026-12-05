@@ -35,6 +35,12 @@ PAPER = {   # AttDiff-GAN rows of Tables II and III: (FID, Acc) per task in ORDE
 }
 
 
+PAPER_DIFFAE = {   # DiffAE row of Table II (the semantic-direction baseline; latent table only)
+    'latent': [(20.42, 94.21), (25.50, 90.86), (47.43, 78.59), (26.27, 92.22), (42.98, 96.76), (41.77, 97.01),
+               (34.06, 91.60)],
+}
+
+
 def load_judge(path, backbone, device):
     from models.attribute_estimator import AttributeClassifier
     m = AttributeClassifier(backbone=backbone)
@@ -67,7 +73,10 @@ def main():
     ap.add_argument('--fid_ref', default='target_test', choices=['target_test', 'all_test'],
                     help='real images of the FID: test images with the target attribute (default) or all test images')
     ap.add_argument('--batch', type=int, default=50)
+    ap.add_argument('--method', default='attdiff', choices=['attdiff', 'diffae'],
+                    help='which paper row to print beside ours (diffae: scripts/diffae_baseline_edit.py output)')
     args = ap.parse_args()
+    paper, pname = (PAPER, 'AttDiff-GAN') if args.method == 'attdiff' else (PAPER_DIFFAE, 'DiffAE')
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     try:
         from torchmetrics.image.fid import FrechetInceptionDistance
@@ -150,12 +159,13 @@ def main():
         table = 'Table II (latent-guided)' if mode == 'latent' else 'Table III (reference-guided)'
         md += [f'## {table}', '', '| | ' + ' | '.join(f'{h} FID↓ | {h} Acc↑' for h in head) + ' |',
                '|---|' + '---|---|' * len(head)]
-        md.append('| AttDiff-GAN (paper) | ' + ' | '.join(f'{a:.2f} | {b:.2f}' for a, b in PAPER[mode]) + ' |')
+        if mode in paper:
+            md.append(f'| {pname} (paper) | ' + ' | '.join(f'{a:.2f} | {b:.2f}' for a, b in paper[mode]) + ' |')
         cells = []
         for h in head:
             v = row.get(h)
             cells.append('-- | --' if v is None else f'{v["fid"]:.2f} | {v["acc"]:.2f}')
-        md.append('| re-implementation | ' + ' | '.join(cells) + ' |')
+        md.append(f'| {pname} (ours) | ' + ' | '.join(cells) + ' |')
         md += ['', f'n per task: ' + ', '.join(f'{h} {row[h]["n"]}' for h in head[:-1] if row.get(h)), '']
     md += [f'FID real set: {"test images with the target attribute" if args.fid_ref == "target_test" else "all test images"}; '
            f'judge {os.path.basename(args.judge)} on real test images: '

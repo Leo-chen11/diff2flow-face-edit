@@ -14,6 +14,11 @@
 #   DATA (./data/attdiff_celebahq), JUDGE (./data/attdiff_r18_judge.pth), RUN (./output/attdiff_gan/paper),
 #   TRAIN_ARGS (extra training flags), EDIT_ARGS (extra editing flags, e.g. "--fp16"), STOP_AFTER (a step number),
 #   WAIT (1: first wait until no other training / h-Edit run is going and the GPU is nearly empty)
+#
+# BASELINE=diffae: steps 1-3, then DiffAE's own editing on the same protocol at several scales (SCALES, default
+#   "0.2 0.3 0.4 0.5"), scored and compared with the DiffAE row of the paper's Table II at the paper's accuracy
+#   (scripts/diffae_baseline_edit.py): the check that our split, judge and FID measure like the paper's.
+#   Two launches (e.g. the baseline, then the main run) run one after the other (a lock file).
 # Run it in this project's Python environment (e.g. conda activate sdflow).
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -26,6 +31,11 @@ EDIT_ARGS=${EDIT_ARGS:-}
 STOP_AFTER=${STOP_AFTER:-7}
 LOG=logs/attdiff_gan
 mkdir -p "$LOG" "$RUN"
+exec 9> "$LOG/.lock"
+if ! flock -n 9; then
+    echo "$(date '+%F %T') another run_attdiff_gan.sh is running: waiting for it" | tee -a "$LOG/status.txt"
+    flock 9
+fi
 status() { echo "$(date '+%F %T') $*" | tee -a "$LOG/status.txt"; }
 stop_if() { [ "$1" -ge "$STOP_AFTER" ] && { status "stopping after step $1 (STOP_AFTER=$STOP_AFTER)"; exit 0; }; return 0; }
 
@@ -78,6 +88,24 @@ python -u -m training.train_attdiff_gan $COMMON --check > "$LOG/3_check.log" 2>&
 grep -q "check done (with a warning)" "$LOG/3_check.log" && { status "!! check warns, see $LOG/3_check.log"; exit 1; }
 status "   $(grep 'DiffAE classifier' "$LOG/3_check.log")"
 stop_if 3
+
+if [ "${BASELINE:-}" = diffae ]; then
+    SCALES=${SCALES:-0.2 0.3 0.4 0.5}
+    BOUT=./output/attdiff_gan/diffae_baseline
+    status "B1 DiffAE baseline edits, scales $SCALES (resumable)"
+    python -u -m scripts.diffae_baseline_edit --data_root "$DATA" --diffae_dir "$DIFFAE_DIR" --scales $SCALES \
+        --out "$BOUT" $EDIT_ARGS >> "$LOG/B1_diffae_edit.log" 2>&1 \
+        || { status "!! DiffAE baseline editing stopped, see $LOG/B1_diffae_edit.log (rerun to continue)"; exit 1; }
+    for s in $SCALES; do
+        sd="$BOUT/s$(LC_NUMERIC=C printf '%g' "$s")"
+        status "B2 score $sd"
+        python -u -m scripts.attdiff_gan_eval --edits "$sd" --data_root "$DATA" --judge "$JUDGE" --method diffae \
+            > "$LOG/B2_score_$(basename "$sd").log" 2>&1 || { status "!! scoring $sd failed"; exit 1; }
+    done
+    python -u -m scripts.diffae_baseline_edit --summarize --scales $SCALES --out "$BOUT" > "$LOG/B3_calibration.log" 2>&1 \
+        && status "done: $BOUT/calibration_target_test.md" || status "!! summary failed, see $LOG/B3_calibration.log"
+    exit 0
+fi
 
 status "4/7 train (resumes from $RUN/last.pt)"
 python -u -m training.train_attdiff_gan $COMMON $TRAIN_ARGS >> "$LOG/4_train.log" 2>&1 \

@@ -105,3 +105,15 @@ cd ~/d2f && conda activate sdflow && CELEBAMASK=<CelebAMask-HQ 資料夾> PARTIT
 ## 7. 跟我們的比較
 
 這一輪只做「把論文數字跑出來」。它的評估是 CelebA-HQ 256、自己的切分、FID + ResNet-18 Acc，跟我們的協議（StyleGAN2 1024、共識臉、R50 7 點）不同。要放進我們的 7 點表，需要一個強度旋鈕；`--alpha`（碼往編輯方向走多遠）是自然的選擇，但那是另外的實驗，等重現的數字出來再決定。
+
+## 8. 先校準量尺：DiffAE 基線（`BASELINE=diffae`）
+
+論文 Table II 有 DiffAE 一列（平均 FID 34.06、Acc 91.60）。DiffAE 有官方權重和官方編輯法（`manipulate` notebook：在正規化的語義碼上沿分類器權重方向走 ±scale·√512），完全不依賴我們重寫的 AttDiff-GAN。所以用我們的切分、判定器、FID 量 DiffAE，如果接近論文那一列，就證明**評估協議跟論文一致**；之後 AttDiff-GAN 跟論文的差距，才能歸因到模型本身。
+
+論文沒寫 DiffAE 用多大的 scale（notebook 示範 0.3），所以掃 0.2、0.3、0.4、0.5，再**在論文的 Acc 讀我們的 FID**（在相鄰兩個 scale 之間內插，跟我們主表 7 點的讀法一樣），跟論文的 FID 比。每張測試圖只反演一次，三個任務、所有 scale 共用。
+
+結果：`output/attdiff_gan/diffae_baseline/calibration_target_test.md`。判讀：
+
+* 各任務差幾個 FID 點、正負不一：量尺一致。
+* 全部偏同一個方向、差很多：FID 的參考集或實作不同，改用 `--fid_ref all_test` 再打一次分比較。
+* 「below our smallest scale / not reached」：論文的 Acc 落在我們 scale 範圍外，用 `SCALES` 加小或加大的值重跑（已做完的會跳過）。
