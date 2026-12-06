@@ -1,0 +1,351 @@
+<title>最終模型架構</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a method figure for the paper, read by the author and the advisor
+   IDEA the method figure of a vision paper: one diagram, numbered zones, a legend, then a key to each zone
+   PICTURE the training pipeline drawn large, the edit route in pink from w to the edited image
+   COLOUR ice ground, ink, one hot pink for the edit route, the recon change and the losses
+   TYPE Space Grotesk + Noto Sans TC for titles, Inter + Noto Sans TC for text
+   LAYOUT title and key figures across the top, the diagram full width beneath, zone cards in a grid, tables after */
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--panel:light-dark(#ffffff,#0b3140);--soft:light-dark(#eef8fb,#0f3a4b);--mute:light-dark(#3f5f6b,#9fc3cf);--line:light-dark(#06222e,#cfe7ef);--pink:#ff2e7e;--pinkbg:light-dark(#ffe3ee,#4a1430)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"Noto Sans TC",sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:"Space Grotesk","Noto Sans TC",sans-serif;letter-spacing:-.02em;line-height:1.15;margin:0}
+h1{font-size:clamp(32px,4.4vw,48px);font-weight:700}
+h2{font-size:26px;font-weight:700;margin-bottom:14px}
+h3{font-size:19px;font-weight:700}
+p{margin:.4em 0}
+.lede{font-size:17px;max-width:62em;margin-top:12px}
+.top{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;align-items:end}
+.figs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.fig1{background:var(--panel);border-radius:10px;padding:10px 12px}
+.fig1 b{display:block;font:700 26px/1.1 "Space Grotesk",sans-serif;font-variant-numeric:tabular-nums}
+.fig1 span{font-size:13px;color:var(--mute)}
+.figcap{font-size:13px;color:var(--mute);margin-top:6px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:14px;margin:18px 0 10px;align-items:center}
+.sw{display:inline-block;width:30px;height:16px;border-radius:4px;vertical-align:-3px;margin-right:6px}
+.sw.tr{background:var(--soft);border:1.5px solid var(--line)}
+.sw.fz{border:1.5px dashed var(--mute)}
+.sw.rt{height:5px;width:34px;background:var(--pink);border-radius:3px;vertical-align:3px}
+.sw.ls{background:var(--pink);width:26px}
+.scroll{overflow-x:auto;background:var(--panel);border-radius:14px;padding:8px}
+.hint{font-size:13px;color:var(--mute);margin-top:6px}
+svg.arch{display:block;width:100%;min-width:1100px;height:auto;aspect-ratio:12/5;font-family:Inter,"Noto Sans TC",sans-serif}
+.arch text{fill:var(--ink);font-size:13px}
+.arch .b{font-weight:700;font-size:14px}
+.arch .m{fill:var(--mute)}
+.arch .p{fill:var(--pink);font-weight:700}
+.arch .zone{fill:var(--soft);stroke:none;cursor:pointer;transition:fill .15s}
+.arch .zone:hover,.arch .zone.on{fill:var(--pinkbg)}
+.arch .tab{font-family:"Space Grotesk","Noto Sans TC",sans-serif;font-weight:700;font-size:15px;pointer-events:none}
+.arch .bx{fill:var(--panel);stroke:var(--line);stroke-width:1.4}
+.arch .fz{fill:var(--panel);stroke:var(--mute);stroke-dasharray:5 4;stroke-width:1.4}
+.arch .pk{fill:var(--panel);stroke:var(--pink);stroke-width:2.2}
+.arch .ar{stroke:var(--line);stroke-width:1.5;fill:none;marker-end:url(#ah)}
+.arch .rt{stroke:var(--pink);stroke-width:4;fill:none;marker-end:url(#ahp)}
+.arch .chip{fill:var(--pink)}
+.arch .chipt{fill:#fff;font-weight:700;font-size:13px}
+.arch *:not(.zone){pointer-events:none}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.card{background:var(--panel);border-radius:12px;padding:16px 18px;border:2px solid transparent;scroll-margin-top:16px;transition:border-color .15s}
+.card.on,.card:target{border-color:var(--pink)}
+.card h3 .n{color:var(--pink);margin-right:6px}
+.card dl{margin:10px 0 0}
+.card dt{font-weight:600;font-size:14px;color:var(--mute);margin-top:8px}
+.card dd{margin:2px 0 0;font-size:15px}
+.ev{background:var(--soft);border-radius:8px;padding:8px 10px;font-size:14px;margin-top:10px}
+.tbl{overflow-x:auto;background:var(--panel);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid color-mix(in srgb,var(--line) 18%,transparent);vertical-align:top}
+th{font-size:14px;color:var(--mute);font-weight:600}
+td.w{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}
+.formula{font:600 16px/1.6 "Space Grotesk","Noto Sans TC",sans-serif;background:var(--panel);border-left:4px solid var(--pink);padding:10px 14px;border-radius:6px;margin:14px 0;overflow-wrap:anywhere}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+ol.steps{margin:0;padding-left:22px}
+ol.steps li{margin:6px 0}
+.tl{margin-top:8px}
+.tlrow{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:10px;align-items:center;margin:8px 0;font-size:14px}
+.bar{position:relative;height:30px;background:var(--soft);border-radius:6px;overflow:hidden}
+.seg{position:absolute;top:0;bottom:0;display:flex;align-items:center;padding:0 8px;font-size:13px;white-space:nowrap;overflow:hidden}
+.ticks{position:relative;height:18px;font-size:13px;color:var(--mute);margin-left:calc(5.5em + 10px)}
+.ticks span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}
+.ticks span:first-child{transform:none}.ticks span:last-child{transform:translateX(-100%)}
+.src{font-size:13px;color:var(--mute)}
+code{font-size:13px;overflow-wrap:anywhere}
+@media(max-width:900px){.top,.two{grid-template-columns:minmax(0,1fr)}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.cards{grid-template-columns:minmax(0,1fr)}.figs{grid-template-columns:repeat(3,minmax(0,1fr))}table{font-size:13px}th,td{padding:6px 5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid color-mix(in srgb,var(--line) 18%,transparent)}.stack td{display:block;border:0;padding:3px 8px}.stack td::before{content:attr(data-l)"：";color:var(--mute);font-weight:600}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<section class="band"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1>最終模型架構</h1>
+      <p class="lede">在 e4e 的 W+ 上做屬性編輯：條件編碼器讀<b>重建圖</b>給出條件，條件流把來源條件換成目標條件，方向庫只在訓練前段帶路，8 項損失監督。下圖是訓練時的一步；推論走同一條粉紅色主路徑。</p>
+    </div>
+    <div>
+      <div class="figs">
+        <div class="fig1"><b>0.936</b><span>R50 40%</span></div>
+        <div class="fig1"><b>0.904</b><span>R50 60%</span></div>
+        <div class="fig1"><b>0.868</b><span>R50 80%</span></div>
+        <div class="fig1"><b>0.843</b><span>R50 90%</span></div>
+        <div class="fig1"><b>0.826</b><span>R50 95%</span></div>
+      </div>
+      <p class="figcap">同 R50 準確率下的 ArcFace（final256，共識臉、保留測試、不加 CR）</p>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span><i class="sw tr"></i>可訓練</span>
+    <span><i class="sw fz"></i>凍結（不更新）</span>
+    <span><i class="sw rt"></i>編輯主路徑</span>
+    <span><i class="sw ls"></i>損失（數字見 ⑦）</span>
+    <span class="src">點圖上的區域，跳到它的說明</span>
+  </div>
+
+  <div class="scroll">
+  <svg class="arch" viewBox="0 0 1200 500" role="img" aria-label="最終模型的訓練流程架構圖">
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--line)"/></marker>
+      <marker id="ahp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--pink)"/></marker>
+    </defs>
+    <!-- zones -->
+    <rect class="zone" data-z="z1" x="16" y="16" width="176" height="468" rx="10"/>
+    <rect class="zone" data-z="z2" x="212" y="16" width="248" height="228" rx="10"/>
+    <rect class="zone" data-z="z3" x="212" y="296" width="248" height="188" rx="10"/>
+    <rect class="zone" data-z="z4" x="480" y="16" width="300" height="468" rx="10"/>
+    <rect class="zone" data-z="z5" x="800" y="16" width="186" height="468" rx="10"/>
+    <rect class="zone" data-z="z6" x="1006" y="16" width="178" height="468" rx="10"/>
+    <text class="tab" x="30" y="40">① 輸入</text>
+    <text class="tab" x="226" y="40">② 條件編碼器</text>
+    <text class="tab" x="226" y="320">③ 目標條件</text>
+    <text class="tab" x="494" y="40">④ 條件流（CNF）</text>
+    <text class="tab" x="814" y="40">⑤ 方向庫</text>
+    <text class="tab" x="1020" y="40">⑥ 生成</text>
+
+    <!-- ① inputs -->
+    <rect class="bx" x="30" y="52" width="148" height="48" rx="6"/>
+    <text class="b" x="104" y="72" text-anchor="middle">照片 x</text><text class="m" x="104" y="91" text-anchor="middle">FFHQ</text>
+    <rect class="pk" x="30" y="124" width="148" height="48" rx="6"/>
+    <text class="b" x="104" y="144" text-anchor="middle">重建圖 x̂ = G(w)</text><text class="p" x="104" y="163" text-anchor="middle">條件與損失都看它</text>
+    <rect class="fz" x="30" y="190" width="148" height="40" rx="6"/>
+    <text x="104" y="215" text-anchor="middle">StyleGAN2 G（凍結）</text>
+    <rect class="bx" x="30" y="246" width="148" height="48" rx="6" style="stroke-width:2.4"/>
+    <text class="b" x="104" y="266" text-anchor="middle">e4e 反演碼 w</text><text class="m" x="104" y="285" text-anchor="middle">W+ 18 × 512</text>
+    <path class="ar" d="M104 246V232"/><path class="ar" d="M104 190V174"/>
+    <text class="m" x="30" y="346">照片只用來取身分；</text>
+    <text class="m" x="30" y="366">屬性一律從重建圖讀。</text>
+    <text class="m" x="30" y="396">流模型編輯的是 w，</text>
+    <text class="m" x="30" y="416">評審看到的也是 G(w)，</text>
+    <text class="m" x="30" y="436">所以起點要描述 G(w)。</text>
+
+    <!-- ② conditioner -->
+    <rect class="fz" x="226" y="52" width="100" height="48" rx="6"/>
+    <text x="276" y="72" text-anchor="middle">ArcFace</text><text class="m" x="276" y="91" text-anchor="middle">凍結</text>
+    <rect class="bx" x="342" y="52" width="104" height="48" rx="6"/>
+    <text x="394" y="72" text-anchor="middle">ID 投影</text><text class="m" x="394" y="91" text-anchor="middle">32 維 × 0.25</text>
+    <rect class="bx" x="226" y="124" width="160" height="48" rx="6"/>
+    <text x="306" y="144" text-anchor="middle">屬性估計器 R50</text><text class="m" x="306" y="163" text-anchor="middle">讀 x̂ → a（5 維）</text>
+    <rect class="chip" x="360" y="116" width="34" height="20" rx="10"/><text class="chipt" x="377" y="131" text-anchor="middle">KD</text>
+    <rect class="bx" x="226" y="190" width="220" height="40" rx="6" style="stroke-width:2.4"/>
+    <text class="b" x="336" y="215" text-anchor="middle">c_src = [ id₃₂ | a₅ ]</text>
+    <path class="ar" d="M178 76H224"/><path class="ar" d="M326 76H340"/>
+    <path class="ar" d="M420 100V188"/><path class="ar" d="M306 172V188"/>
+    <path class="rt" d="M178 148H220" style="stroke-width:3"/>
+    <path class="ar" d="M446 222H540V244"/>
+
+    <!-- ③ target -->
+    <rect class="bx" x="226" y="334" width="220" height="40" rx="6" style="stroke-width:2.4"/>
+    <text class="b" x="336" y="359" text-anchor="middle">c_tgt：只改第 k 維</text>
+    <path class="ar" d="M446 354H708V296"/>
+    <text x="226" y="400">k：五個屬性輪流</text>
+    <text x="226" y="420">a_k &gt; 0.5 就移除，否則加上</text>
+    <text x="226" y="440">強度 s ~ U[0.5, 0.9]</text>
+    <text x="226" y="460">a′_k = a_k + s·(t_k − a_k)</text>
+
+    <!-- ④ CNF -->
+    <rect class="bx" x="494" y="46" width="272" height="160" rx="8" style="fill:var(--soft)"/>
+    <text class="b" x="508" y="68">速度場 dof（每一步 ODE）</text>
+    <text x="508" y="90">dw/dt = v_attr(w,t,c) + v_base(w,t,c̃)</text>
+    <rect class="pk" x="508" y="104" width="112" height="44" rx="6"/>
+    <text class="b" x="564" y="123" text-anchor="middle">v_attr</text><text class="m" x="564" y="141" text-anchor="middle">看得到屬性 a</text>
+    <text class="b" x="631" y="132" text-anchor="middle">+</text>
+    <rect class="bx" x="642" y="104" width="110" height="44" rx="6"/>
+    <text class="b" x="697" y="123" text-anchor="middle">v_base</text><text class="m" x="697" y="141" text-anchor="middle">c̃：屬性歸零</text>
+    <text class="m" x="508" y="172">v_base 在正、反向都相同；</text>
+    <text class="m" x="508" y="192">v_attr = 0 時，編輯完全回到 w。</text>
+    <rect class="bx" x="494" y="246" width="110" height="48" rx="6"/>
+    <text class="b" x="549" y="266" text-anchor="middle">正向 ODE</text><text class="m" x="549" y="285" text-anchor="middle">w → z ｜ c_src</text>
+    <rect class="chip" x="560" y="222" width="44" height="20" rx="10"/><text class="chipt" x="582" y="237" text-anchor="middle">NLL</text>
+    <circle cx="627" cy="270" r="15" class="bx"/><text class="b" x="627" y="275" text-anchor="middle">z</text>
+    <text class="m" x="627" y="312" text-anchor="middle">N(0, I)</text>
+    <rect class="bx" x="650" y="246" width="116" height="48" rx="6"/>
+    <text class="b" x="708" y="266" text-anchor="middle">反向 ODE</text><text class="m" x="708" y="285" text-anchor="middle">z → w′ ｜ c_tgt</text>
+    <text class="m" x="494" y="396">同一個可逆流：c_src 把 w 送到 z，</text>
+    <text class="m" x="494" y="416">c_tgt 再送回 W+。z 帶著條件沒描述</text>
+    <text class="m" x="494" y="436">的部分（身分、背景），只有改了的</text>
+    <text class="m" x="494" y="456">那一維造成差別。1 個 block，5 × 512。</text>
+
+    <!-- ⑤ bank -->
+    <rect class="bx" x="814" y="52" width="158" height="66" rx="6"/>
+    <text class="b" x="893" y="72" text-anchor="middle">方向庫</text>
+    <text x="893" y="91" text-anchor="middle">每屬性一個 W+ 方向</text>
+    <text class="m" x="893" y="109" text-anchor="middle">Young 只用第 0–10 層</text>
+    <path class="ar" d="M956 118V244"/>
+    <text x="818" y="168">Δ = m·Δ_bank</text>
+    <text x="826" y="188">+ (1−m)·Δ_flow</text>
+    <rect class="bx" x="814" y="246" width="70" height="48" rx="6"/>
+    <text class="b" x="849" y="266" text-anchor="middle">Δ_flow</text><text class="m" x="849" y="285" text-anchor="middle">w′ − w</text>
+    <rect class="bx" x="900" y="246" width="72" height="48" rx="6"/>
+    <text class="b" x="936" y="266" text-anchor="middle">混合</text><text class="m" x="936" y="285" text-anchor="middle">權重 m</text>
+    <text class="b" x="814" y="338">m 隨訓練步數</text>
+    <path d="M826 352V410H966" stroke="var(--mute)" fill="none" stroke-width="1"/>
+    <polyline points="826,356 861,406 966,406" fill="none" stroke="var(--pink)" stroke-width="3"/>
+    <text class="m" x="826" y="428" text-anchor="middle">50k</text><text class="m" x="861" y="428" text-anchor="middle">70k</text><text class="m" x="962" y="428" text-anchor="end">130k</text>
+    <text class="m" x="874" y="380">前 20k 步 1 → 0</text>
+    <rect class="chip" x="814" y="444" width="158" height="26" rx="13"/><text class="chipt" x="893" y="462" text-anchor="middle">先驗損失 L_prior</text>
+
+    <!-- ⑥ generation -->
+    <text class="m" x="1020" y="76">推論走同一條路：</text>
+    <text class="m" x="1020" y="96">m = 0，方向庫不參與，</text>
+    <text class="m" x="1020" y="116">G 輸出 1024 給使用者。</text>
+    <text class="m" x="1020" y="156">訓練時 y 縮到 256，</text>
+    <text class="m" x="1020" y="176">再送進 ⑦ 的損失。</text>
+    <rect class="bx" x="1020" y="246" width="150" height="48" rx="6" style="stroke-width:2.4"/>
+    <text class="b" x="1095" y="275" text-anchor="middle">w_edit = w + Δ</text>
+    <rect class="fz" x="1020" y="320" width="150" height="40" rx="6"/>
+    <text x="1095" y="345" text-anchor="middle">StyleGAN2 G（凍結）</text>
+    <rect class="pk" x="1020" y="384" width="150" height="56" rx="6"/>
+    <text class="b" x="1095" y="406" text-anchor="middle">編輯圖 y</text><text class="p" x="1095" y="427" text-anchor="middle">→ ⑦ 損失</text>
+    <path class="ar" d="M1095 294V318"/><path class="rt" d="M1095 360V380" style="stroke-width:3"/>
+
+    <!-- the edit route -->
+    <path class="rt" d="M178 270H490"/>
+    <path class="rt" d="M604 270H609" style="stroke-width:3"/>
+    <path class="rt" d="M642 270H647" style="stroke-width:3"/>
+    <path class="rt" d="M766 270H810"/>
+    <path class="rt" d="M884 270H896"/>
+    <path class="rt" d="M972 270H1016"/>
+    <text class="p" x="335" y="262" text-anchor="middle">編輯從 w 出發</text>
+  </svg>
+  </div>
+  <p class="hint">窄螢幕可以在圖框內左右滑動。</p>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>每個區域在做什麼、為什麼這樣設計</h2>
+  <div class="cards">
+    <article class="card" id="z1" data-z="z1"><h3><span class="n">①</span>輸入與重建圖</h3><dl>
+      <dt>做什麼</dt><dd>照片 x 用 e4e 反演成 W+ 碼 w（18 × 512），凍結的 StyleGAN2 生成重建圖 x̂ = G(w)。</dd>
+      <dt>用意</dt><dd>編輯全部在 w 上進行，評審看到的也是 G(w)，所以「這張臉現在是什麼屬性」要從 x̂ 讀，不是從照片讀。照片只拿來取身分特徵。這就是 recon 的改動。</dd></dl>
+      <div class="ev">證據：r34 讀照片和讀重建圖落在 0.5 不同邊的比例，Male 4–5%、Young 7–8%、Smiling 約 6%。改讀 x̂ 後，條件編碼器與「r34 讀 x̂」的不一致從 5.1% 降到 2.6%；同 R50 準確率下 ArcFace 在 80% 高 0.007、90% 高 0.0095，最高準確率 96.7% → 99.3%。</div></article>
+    <article class="card" id="z2" data-z="z2"><h3><span class="n">②</span>條件編碼器</h3><dl>
+      <dt>做什麼</dt><dd>屬性估計器（ResNet-50，可訓練）讀 x̂，給出 5 個屬性的機率 a：Eyeglasses、Male、Young、Smiling、Bangs。ArcFace（凍結）讀照片，經 ID 投影變成 32 維、乘 0.25，訓練時隨機丟掉 20%。c_src = [id, a]。</dd>
+      <dt>用意</dt><dd>條件要描述流模型正在處理的這個 w。KD 損失讓 a 貼近「r34 讀 x̂」，條件和它的學習目標描述的是同一張臉。身分條件刻意給得弱（低維、縮小、隨機丟掉），提供身分資訊，但不讓流模型過度依賴它。</dd></dl></article>
+    <article class="card" id="z3" data-z="z3"><h3><span class="n">③</span>目標條件</h3><dl>
+      <dt>做什麼</dt><dd>每一步輪流選一個屬性 k（取樣時依分數平衡），a_k &gt; 0.5 就移除，否則加上。強度 s 在 0.5–0.9 隨機，a′_k = a_k + s·(t_k − a_k)；目標 t_k 是眼鏡 0.1 / 0.9，其他 0.2 / 0.8。身分和其他 4 個屬性不變，得到 c_tgt。</dd>
+      <dt>用意</dt><dd>連續強度讓同一個模型做出不同程度的編輯，推論時的強度旋鈕和 7 點曲線都來自這裡。目標不設成 0 / 1，避免把屬性推到極端、連帶改掉身分；年齡和性別最敏感，所以用 0.2 / 0.8。</dd></dl></article>
+    <article class="card" id="z4" data-z="z4"><h3><span class="n">④</span>條件流（CNF）</h3><dl>
+      <dt>做什麼</dt><dd>連續正規化流：在 c_src 下把 w 積分到 z，再在 c_tgt 下把 z 積分回 w′。速度場是 dof：v_attr 看得到屬性，v_base 的屬性輸入歸零，兩者相加。1 個 block、5 層 512 維。</dd>
+      <dt>用意</dt><dd>流是可逆的：條件不變時 w′ 就是 w，不編輯就完全不動。z 帶著條件沒描述的資訊（身分、背景），所以換條件只動屬性。v_base 不看屬性，正反兩次相同，編輯量只來自 v_attr，編輯的來源被限制在明確的一半。NLL 讓流學到 p(w | c)，z 才有意義。</dd>
+      <dt>設定</dt><dd>兩個速度只相加，正交懲罰權重 0；BN 統計隨訓練更新。訓練時另存 EMA（0.999），目前的評估用一般權重。</dd></dl></article>
+    <article class="card" id="z5" data-z="z5"><h3><span class="n">⑤</span>方向庫</h3><dl>
+      <dt>做什麼</dt><dd>資料集層級的 W+ 屬性方向（每屬性 1 個，Young 只用第 0–10 層），幅度由網路依每張臉決定。輸出 Δ = m·Δ_bank + (1 − m)·Δ_flow，m 在 50k → 70k 步從 1 線性降到 0，之後只用 Δ_flow。</dd>
+      <dt>用意</dt><dd>流剛開始還不會編輯，先讓線性方向帶路（退火的線性老師）。交棒後只剩先驗損失 hinge(0.5 − cos(Δ_flow, Δ_bank))，讓流的編輯不要偏離資料集方向太遠；cos 超過 0.5 就不再拉，保留每張臉的彈性。推論時 m = 0，方向庫完全不參與。</dd></dl>
+      <div class="ev">拿掉先驗（舊基底，種子 1）：區域保持 80% 時 −0.012、90% 時 −0.015，Male ArcFace −0.014 到 −0.016；Young 反而略好。整體作用不大，保留。</div></article>
+    <article class="card" id="z6" data-z="z6"><h3><span class="n">⑥</span>生成</h3><dl>
+      <dt>做什麼</dt><dd>w_edit = w + Δ，凍結的 StyleGAN2 生成編輯圖 y。訓練時縮到 256 再算損失，推論直接輸出 1024。</dd>
+      <dt>用意</dt><dd>生成器不訓練，模型只學「在 W+ 裡往哪走、走多遠」，畫質交給 StyleGAN2。所有損失都拿 y 跟重建圖 x̂ 比，而不是跟照片比，這樣 e4e 本身的反演誤差不會被算成編輯造成的變化。</dd></dl></article>
+  </div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap" id="z7">
+  <h2>⑦ 損失：8 項，全部只在訓練時</h2>
+  <div class="formula">L = L_kd + L_nll + 0.1·L_reg + 0.35·L_id + 0.6·(L_tgt + 0.6·L_pres) + 0.5·L_loc + 0.1·(1 − m)·L_prior</div>
+  <div class="tbl"><table class="stack">
+    <thead><tr><th>損失</th><th>權重</th><th>比較什麼</th><th>用意</th><th>消融證據</th></tr></thead>
+    <tbody>
+      <tr><td data-l="損失">目標 L_tgt</td><td class="w" data-l="權重">0.6</td><td data-l="比較">兩個凍結老師（r34、ConvNeXt-B）讀 y 的第 k 個屬性，跟軟目標比（老師讀 x̂ 的值往 t_k 走 s）。加上時取兩個老師的較小值，移除時取較大值；兩張圖先過同一個輕微擾動。</td><td data-l="用意">兩個老師都同意才算編輯成功，不能只騙過其中一個評審</td><td data-l="證據">核心項，未拿掉</td></tr>
+      <tr><td data-l="損失">屬性保持 L_pres</td><td class="w" data-l="權重">0.6 × 0.6</td><td data-l="比較">其他 4 個屬性：老師讀 y vs 讀 x̂</td><td data-l="用意">只改要改的那個屬性</td><td data-l="證據">核心項，未拿掉</td></tr>
+      <tr><td data-l="損失">身分 L_id</td><td class="w" data-l="權重">0.35</td><td data-l="比較">ArcFace(y) vs ArcFace(x̂) 的餘弦，低於 0.8 才罰（Young 0.68）；開頭有暖身</td><td data-l="用意">守住身分，又不禁止必要的變化（年齡本來就會改臉）</td><td data-l="證據">核心項，未拿掉</td></tr>
+      <tr><td data-l="損失">區域保持 L_loc</td><td class="w" data-l="權重">0.5</td><td data-l="比較">BiSeNet 解析 x̂：Eyeglasses 時眼睛周圍以外、其他屬性時擴張後的臉部以外，y 都要跟 x̂ 一樣</td><td data-l="用意">ArcFace 看不到頭髮外緣、衣服、背景被改，這項專門擋這件事</td><td data-l="證據">拿掉：區域保持 80% 時 0.867 → 0.669，背景 PSNR −6.4 dB，不能拿掉</td></tr>
+      <tr><td data-l="損失">W+ 分層正則 L_reg</td><td class="w" data-l="權重">0.1</td><td data-l="比較">‖w_edit − w‖²，分第 0–1、2–3、4–17 層三段，每個屬性自己學三段的權重（初值 2.0 / 1.0 / 0.5，下限 0.3，Young 細層下限 0.1）</td><td data-l="用意">不需要的層不要動，編輯小而集中</td><td data-l="證據">核心項，未拿掉</td></tr>
+      <tr><td data-l="損失">似然 L_nll</td><td class="w" data-l="權重">1</td><td data-l="比較">−log p(w | c_src)，每維平均</td><td data-l="用意">讓 z 真的是「扣掉條件後的 w」，可逆編輯才成立</td><td data-l="證據">流模型的訓練目標</td></tr>
+      <tr><td data-l="損失">知識蒸餾 L_kd</td><td class="w" data-l="權重">1</td><td data-l="比較">條件編碼器的 a vs r34 讀 x̂（即時算）</td><td data-l="用意">條件準，編輯的起點才對</td><td data-l="證據">見 ① 的 recon 證據</td></tr>
+      <tr><td data-l="損失">方向庫先驗 L_prior</td><td class="w" data-l="權重">0.1·(1 − m)</td><td data-l="比較">hinge(0.5 − cos(Δ_flow, Δ_bank))</td><td data-l="用意">交棒後讓流的編輯貼近資料集方向</td><td data-l="證據">見 ⑤，作用小但保留</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap two">
+  <div>
+    <h2>⑧ 推論：一次編輯</h2>
+    <ol class="steps">
+      <li>照片經 e4e 得到 w，生成重建圖 x̂ = G(w)。</li>
+      <li>條件編碼器讀 x̂ 得 a，讀照片得 id，組成 c_src。</li>
+      <li>選屬性 k 和強度 s（評估掃 0.2 到 1.5，可超過訓練的 0.9），得到 c_tgt。</li>
+      <li>條件流：c_src 下 w → z，c_tgt 下 z → w′。</li>
+      <li>Δ = w′ − w（m = 0，方向庫不參與），w_edit = w + Δ。</li>
+      <li>G(w_edit) 輸出 1024 × 1024。評估一律不加讀取規則（CR）。</li>
+    </ol>
+  </div>
+  <div>
+    <h2>訓練排程</h2>
+    <div class="tl">
+      <div class="tlrow"><span>階段</span><div class="bar">
+        <div class="seg" style="left:0;width:38.5%;background:color-mix(in srgb,var(--mute) 30%,transparent)">階段 1：共用 checkpoint</div>
+        <div class="seg" style="left:38.5%;width:61.5%;background:color-mix(in srgb,var(--pink) 22%,transparent)">階段 2：final256，各種子各自訓練</div></div></div>
+      <div class="tlrow"><span>方向庫 m</span><div class="bar">
+        <div class="seg" style="left:38.5%;width:15.4%;background:color-mix(in srgb,var(--pink) 45%,transparent)">1 → 0</div>
+        <div class="seg" style="left:53.9%;width:46.1%">0，只剩先驗</div></div></div>
+      <div class="tlrow"><span>學習率</span><div class="bar">
+        <div class="seg" style="left:38.5%;width:49.2%">1e-4 固定</div>
+        <div class="seg" style="left:87.7%;width:12.3%;background:color-mix(in srgb,var(--mute) 30%,transparent)">衰減</div></div></div>
+      <div class="ticks"><span style="left:0">0</span><span style="left:38.5%">50k</span><span style="left:53.9%">70k</span><span style="left:100%">130k</span></div>
+    </div>
+    <p style="font-size:15px;margin-top:12px">階段 2：batch 8、損失在 256 解析度算、學習率 WSD（最後 20% 衰減）、另存 EMA 0.999。階段 1 是所有種子共用的 50k checkpoint。</p>
+  </div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>早期版本有、最終模型拿掉的部件</h2>
+  <div class="tbl"><table class="stack">
+    <thead><tr><th>部件</th><th>原本的作用</th><th>為什麼拿掉</th></tr></thead>
+    <tbody>
+      <tr><td data-l="部件">Stable Diffusion 引導（DDS，含年齡專用的一組）</td><td data-l="作用">用擴散模型的分數推 Young、Male</td><td data-l="原因">最終模型不用它，同 R50 準確率下 ArcFace 跟原本有 SD 的版本相當或略高（40–90%：0.936–0.843 對 0.937–0.837；兩版之間還差了 recon 等其他改動）。訓練也快很多。</td></tr>
+      <tr><td data-l="部件">CLIP 方向提示損失</td><td data-l="作用">用文字方向監督編輯</td><td data-l="原因">拿掉後沒有可測的差別：同 R50 90% 時 ArcFace 0.844，對照組 0.845 / 0.845。</td></tr>
+      <tr><td data-l="部件">逐層閘門（LAG）、v_attr 與 v_base 的正交懲罰</td><td data-l="作用">逐層開關編輯、讓兩個速度方向不重疊</td><td data-l="原因">最終設定是 dof：兩個速度只相加，不用閘門，正交權重 0。</td></tr>
+      <tr><td data-l="部件">讀取規則 CR</td><td data-l="作用">推論時修正來源屬性的讀數</td><td data-l="原因">recon 從根本修好讀錯的問題，評估一律不加。</td></tr>
+    </tbody>
+  </table></div>
+  <p class="src" style="margin-top:14px">依據：<code>training/train_sdflow.py</code>、<code>models/flows/odefunc.py</code>、<code>models/direction_bank.py</code>、<code>configs/trained/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long.json</code> 加上 final256 的改動（recon、無 SD、無 CLIP、batch 8、256），數字來自 <code>docs/improvement_round2.md</code> 與共識臉曲線。</p>
+</div></section>
+
+<script>
+{
+  const zones = [...document.querySelectorAll('.arch .zone')];
+  const cards = [...document.querySelectorAll('.card')];
+  const mark = (id, on) => {
+    zones.forEach(z => z.classList.toggle('on', on && z.dataset.z === id));
+    cards.forEach(c => c.classList.toggle('on', on && c.dataset.z === id));
+  };
+  zones.forEach(z => {
+    z.addEventListener('click', () => {
+      const c = document.getElementById(z.dataset.z);
+      if (c) { c.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center'}); mark(z.dataset.z, true); }
+    });
+    z.addEventListener('mouseenter', () => mark(z.dataset.z, true));
+    z.addEventListener('mouseleave', () => mark(z.dataset.z, false));
+  });
+  cards.forEach(c => {
+    c.addEventListener('mouseenter', () => mark(c.dataset.z, true));
+    c.addEventListener('mouseleave', () => mark(c.dataset.z, false));
+  });
+}
+</script>
