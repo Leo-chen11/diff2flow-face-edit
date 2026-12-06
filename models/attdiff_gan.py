@@ -86,8 +86,44 @@ def make_sampler(d, steps):
     ).make_sampler()
 
 
+class _Placeholder(dict):
+    """stands in for an object whose class cannot be imported (pytorch-lightning's hyper-parameter dicts, callback
+    states ... stored next to the weights in DiffAE's checkpoints); only the tensors are used"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__()
+
+    def __setstate__(self, state):
+        if isinstance(state, dict):
+            self.update(state)
+
+
+def _lenient_pickle():
+    import pickle
+    import types
+    stubbed = set()
+
+    class Unpickler(pickle.Unpickler):
+        def find_class(self, module, name):
+            try:
+                return super().find_class(module, name)
+            except (ImportError, AttributeError):
+                if module.split('.')[0] in ('torch', 'numpy', 'collections', 'builtins', 'copyreg'):
+                    raise
+                stubbed.add(f'{module}.{name}')
+                return _Placeholder
+
+    return types.SimpleNamespace(__name__='pickle', Unpickler=Unpickler, load=pickle.load), stubbed
+
+
 def _state_dict(path):
-    sd = torch.load(path, map_location='cpu', weights_only=False)
+    """the state dict of a checkpoint, readable without pytorch-lightning installed (DiffAE saved its checkpoints
+    with it; the classes it pickled next to the weights are replaced by placeholders)"""
+    mod, stubbed = _lenient_pickle()
+    sd = torch.load(path, map_location='cpu', weights_only=False, pickle_module=mod)
+    if stubbed:
+        print(f'{os.path.basename(os.path.dirname(path))}/{os.path.basename(path)}: not needed and not importable, '
+              f'read as placeholders: {", ".join(sorted(stubbed))}')
     return sd.get('state_dict', sd)
 
 
@@ -128,7 +164,7 @@ class DiffAEAttrClassifier(nn.Module):
             if 'conds_mean' in sd:
                 self.mean.copy_(sd['conds_mean'].view(1, -1)); self.std.copy_(sd['conds_std'].view(1, -1))
             elif latent_pkl is not None and os.path.exists(latent_pkl):
-                st = torch.load(latent_pkl, map_location='cpu', weights_only=False)
+                st = _state_dict(latent_pkl)
                 self.mean.copy_(st['conds_mean'].view(1, -1)); self.std.copy_(st['conds_std'].view(1, -1))
             else:
                 raise SystemExit(f'{cls_ckpt} has no conds_mean / conds_std: pass ffhq256_autoenc/latent.pkl')
