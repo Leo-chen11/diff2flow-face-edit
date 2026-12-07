@@ -70,8 +70,10 @@ def main():
     ap.add_argument('--data_root', default='./data/attdiff_celebahq')
     ap.add_argument('--judge', default='./data/attdiff_r18_judge.pth')
     ap.add_argument('--judge_backbone', default='r18', choices=['r18', 'r34', 'r50'])
-    ap.add_argument('--fid_ref', default='target_test', choices=['target_test', 'all_test'],
-                    help='real images of the FID: test images with the target attribute (default) or all test images')
+    ap.add_argument('--fid_ref', default='target_test', choices=['target_test', 'all_test', 'target_train', 'all_train'],
+                    help='real images of the FID: test (default) or train images, with the target attribute or all of '
+                         'them. The train sets are about 10x larger, so the real side adds far less small-sample bias '
+                         '(their Inception features are cached in <data_root>/inception_train.pt)')
     ap.add_argument('--batch', type=int, default=50)
     ap.add_argument('--suffix', default='', help='appended to the scores_<fid_ref> file names')
     ap.add_argument('--method', default='attdiff', choices=['attdiff', 'diffae'],
@@ -109,6 +111,26 @@ def main():
         for k, f in zip(ids, feats.double().cpu()):
             per_img_feat[k] = f
     acc_real = correct / len(paths)
+    real_feat = per_img_feat                     # index -> feature of the real set the FID uses
+    if args.fid_ref in ('target_train', 'all_train'):
+        tr_paths, tr_labels = read_split(args.data_root, 'train')
+        cache = os.path.join(args.data_root, 'inception_train.pt')
+        feats = torch.load(cache) if os.path.exists(cache) else None
+        if feats is None or feats.shape[0] != len(tr_paths):
+            print(f'Inception features of {len(tr_paths)} train images (once; cached in {cache})', flush=True)
+            tr_ds = FaceDataset(tr_paths, tr_labels, flip=False)
+            out = []
+            for ids in batches(list(range(len(tr_paths))), args.batch):
+                x = torch.stack([tr_ds[(k, 0, 0, 0)][0] for k in ids]).to(device)
+                out.append(fid_all.inception(((x + 1) / 2 * 255).byte()).half().cpu())
+            feats = torch.cat(out)
+            torch.save(feats, cache)
+        real_feat = {k: f.double() for k, f in enumerate(feats)}
+        for tg in TAGS:
+            i = TAGS.index(tg)
+            for jt in (0, 1):
+                real_sets[(tg, jt)] = list(range(len(tr_paths))) if args.fid_ref == 'all_train' \
+                    else (tr_labels[:, i] == jt).nonzero().flatten().tolist()
     print('judge on real test images: ' + ', '.join(f'{t} {a:.1%}' for t, a in zip(TAGS, acc_real))
           + f' (mean {acc_real.mean():.1%}; the paper\'s ResNet-18: 95.0%)', flush=True)
 
@@ -146,7 +168,7 @@ def main():
                 p = judge_probs(judge, y * 2 - 1, cidx)[:, i]
                 hits += int(((p > 0.5).float() == jt).sum())
                 fake_feats += list(fid_all.inception((y * 255).byte()).double().cpu())
-            fid = fid_from([per_img_feat[k] for k in real_sets[(tg, jt)]], fake_feats)
+            fid = fid_from([real_feat[k] for k in real_sets[(tg, jt)]], fake_feats)
             row[TASK_NAME[(tg, jt)]] = {'fid': fid, 'acc': 100.0 * hits / len(files), 'n': len(files),
                                         'n_real': len(real_sets[(tg, jt)])}
             print(f'{mode:9s} {TASK_NAME[(tg, jt)]:7s} n={len(files):5d}  FID {fid:6.2f}  Acc {row[TASK_NAME[(tg, jt)]]["acc"]:6.2f}',
@@ -168,7 +190,9 @@ def main():
             cells.append('-- | --' if v is None else f'{v["fid"]:.2f} | {v["acc"]:.2f}')
         md.append(f'| {pname} (ours) | ' + ' | '.join(cells) + ' |')
         md += ['', f'n per task: ' + ', '.join(f'{h} {row[h]["n"]}' for h in head[:-1] if row.get(h)), '']
-    md += [f'FID real set: {"test images with the target attribute" if args.fid_ref == "target_test" else "all test images"}; '
+    ref_desc = {'target_test': 'test images with the target attribute', 'all_test': 'all test images',
+                'target_train': 'train images with the target attribute', 'all_train': 'all train images'}[args.fid_ref]
+    md += [f'FID real set: {ref_desc}; '
            f'judge {os.path.basename(args.judge)} on real test images: '
            + ', '.join(f'{t} {a:.1%}' for t, a in zip(TAGS, acc_real)) + '.']
     text = '\n'.join(md) + '\n'

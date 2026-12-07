@@ -72,7 +72,8 @@ def extend_scales(bout, scales):
 
 
 def choose_ref(root, bout, crit):
-    cands = {r: load(os.path.join(bout, f'calibration_{r}.json')) for r in ('target_test', 'all_test')}
+    cands = {r: load(os.path.join(bout, f'calibration_{r}.json'))
+             for r in ('target_test', 'all_test', 'target_train', 'all_train')}
     cands = {r: c for r, c in cands.items() if c and c['mean_abs_diff'] is not None}
     if not cands:
         ref, why = 'target_test', 'no calibration could be read: the default'
