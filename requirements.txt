@@ -29,3 +29,4 @@ torchmetrics         # --compute_fid (evaluation/evaluate_sdflow.py)
 torch-fidelity       # Inception feature extractor torchmetrics' FID needs at runtime
 diffusers            # frozen diffusion DDS guidance (training/train_sdflow.py)
 git+https://github.com/openai/CLIP.git   # OpenAI CLIP: CLIP judge + CLIP prompt loss (NOT the PyPI "clip" package)
+adabelief-pytorch    # ID-Style baseline optimizer (training/train_idstyle.py)

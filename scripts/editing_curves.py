@@ -71,6 +71,10 @@ Methods (--method):
            predicted from the source's CLIP feature and a prompt direction ("face with eyeglasses"
            against "face", ...); --scales multiply that change (1 = the official edit), e.g.
            0.25 0.5 0.75 1 1.5 2 3 4
+  idstyle  ID-Style (Mohammadbagheri et al., CVIU 2024; models/idstyle.py) retrained on these latents by
+           training/train_idstyle.py (--idstyle_dir): one model for all its attributes, edit
+           w + alpha * Delta w_m with the direction +1 / -1 from the R50 reading; --scales are alpha
+           (1 = the edit it is trained to make), e.g. 0.25 0.5 0.75 1 1.25 1.5 2 2.5 3
   styleflow StyleFlow (Abdal et al., TOG 2021) retrained on these latents
            (scripts/train_baselines.py styleflow): encode under the r34 readings, move the
            attribute toward its target end by --scales (1 = reach it), decode;
@@ -361,7 +365,7 @@ def main():
     p = build_parser()
     p.add_argument('--method', default='model',
                    choices=['model', 'linear', 'boundary', 'interfacegan', 'sdflow', 'lt', 'styleflow', 'adatrans', 'gradctrl', 'plugen', 'deltaedit',
-                            'images'])
+                            'idstyle', 'images'])
     p.add_argument('--images_dir', default='./output/hedit',
                    help='--method images: an image-space editor run outside this script (h-Edit, scripts/hedit_run.py). '
                         'With --images_export: write <dir>/sources/<face>.png (the e4e reconstruction G(latent), '
@@ -419,6 +423,9 @@ def main():
                    help='--method adatrans: <dir>/<attr>/model.pth (training/train_adatrans.py) or the official '
                         'release layout <dir>/<attr>/save_models/model-latest. --scales are numbers of steps '
                         '(trained with 10), e.g. 1 2 3 4 5 6 8 10 12 14 16.')
+    p.add_argument('--idstyle_dir', default='./output/baselines/idstyle',
+                   help='--method idstyle: <dir>/model.pth + config.json (training/train_idstyle.py). '
+                        '--scales multiply its Delta w (1 = its trained edit), e.g. 0.25 0.5 0.75 1 1.25 1.5 2 2.5 3.')
     p.add_argument('--lt_dir', default='./output/baselines/lt',
                    help='--method lt: folder with tnet_<attr>.pth (scripts/train_baselines.py lt), or the official '
                         'release\'s tnet_<attr>.pth.tar (same parameter names).')
@@ -535,6 +542,10 @@ def main():
         ada = load_adatrans(args.adatrans_dir, attrs)
     gc = load_gradctrl(args.gradctrl_dir, attrs) if args.method == 'gradctrl' else None
     pg, pg_attrs = load_plugen(args.plugen_dir, attrs) if args.method == 'plugen' else (None, [])
+    ids, ids_attrs = (None, [])
+    if args.method == 'idstyle':
+        from models.idstyle import load_idstyle
+        ids, ids_attrs = load_idstyle(args.idstyle_dir, attrs)
     de = None
     if args.method == 'deltaedit':
         from models.deltaedit import DeltaEdit, parse_prompt_overrides
@@ -681,6 +692,10 @@ def main():
                         face = G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
                     elif de is not None:
                         face = de.edit(G, latent, de_feat, g, d, sc)
+                    elif ids is not None:
+                        from models.idstyle import idstyle_edit
+                        new_lat = idstyle_edit(ids, latent, ids_attrs.index(g), d, sc)
+                        face = G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
                     elif pg is not None:
                         from models.plugen import plugen_edit
                         new_lat = plugen_edit(pg, latent, pg_attrs.index(g), d, sc, pg_labels, args.plugen_mode)
@@ -853,6 +868,7 @@ def main():
                               'sdflow_img_size': args.sdflow_img_size if args.method == 'sdflow' else None,
                               'adatrans_dir': args.adatrans_dir if args.method == 'adatrans' else None,
                               'gradctrl_dir': args.gradctrl_dir if args.method == 'gradctrl' else None,
+                              'idstyle_dir': args.idstyle_dir if args.method == 'idstyle' else None,
                               'deltaedit': ({'dir': args.deltaedit_dir, 'threshold': args.deltaedit_threshold,
                                              'removal': args.deltaedit_removal,
                                              'prompts': de.prompts if de is not None else None}
