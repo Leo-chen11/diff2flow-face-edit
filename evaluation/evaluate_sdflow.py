@@ -61,6 +61,7 @@ from models.flows.flow import cnf
 from models.attribute_estimator import AttributeClassifier
 from models.conditioner import IdentityAttributeConditioner
 from models.stylegan2.model import Generator
+from models.idstyle import load_idstyle
 
 
 ATTR_NAMES = {15: 'Eyeglasses', 20: 'Male', 24: 'No_Beard', 31: 'Smiling',
@@ -707,6 +708,16 @@ def load_models(args):
         for p in control_encoder.parameters():
             p.requires_grad_(False)
 
+    G, id_criterion, attr_teacher = load_frozen_networks(args, device)
+
+    return prior, conditioner, G, id_criterion, attr_teacher, \
+           attribute_index, direction_bank, control_encoder
+
+
+def load_frozen_networks(args, device='cuda'):
+    """StyleGAN2 + training-time ArcFace + training-time attribute teacher.
+    Shared by every --method so all editors are rendered and scored by the
+    exact same frozen networks."""
     # ── StyleGAN2 ─────────────────────────────────────────────────────────
     ckpt = torch.load(args.stygan2_weights, map_location='cpu')
     G = Generator(size=1024, style_dim=512, n_mlp=8)
@@ -727,8 +738,19 @@ def load_models(args):
     for p in attr_teacher.parameters():
         p.requires_grad_(False)
 
-    return prior, conditioner, G, id_criterion, attr_teacher, \
-           attribute_index, direction_bank, control_encoder
+    return G, id_criterion, attr_teacher
+
+
+def load_idstyle_models(args):
+    """ID-Style baseline (models/idstyle.py, trained by training/train_idstyle.py)."""
+    device = 'cuda'
+    model, cfg = load_idstyle(args.checkpoint_dir, args.step, device)
+    if list(model.attribute_index) != list(args.attribute_index):
+        raise ValueError(f'ID-Style run was trained on {model.attribute_index}, '
+                         f'but --attribute_index is {args.attribute_index}')
+    G, id_criterion, attr_teacher = load_frozen_networks(args, device)
+    attribute_index = torch.tensor(args.attribute_index, dtype=torch.long)
+    return model, G, id_criterion, attr_teacher, attribute_index
 
 
 # ---------------------------------------------------------------------------
@@ -863,6 +885,26 @@ def edit_single_attribute(prior, conditioner, G, id_criterion,
                                           method=composite_method,
                                           blur_sigma=composite_blur_sigma)
 
+    return edited_face
+
+
+@torch.no_grad()
+def edit_single_attribute_idstyle(model, G, latent, pred, attr_local_idx, attr_global_idx,
+                                  alpha, face_parser=None, composite_method='alpha',
+                                  composite_blur_sigma=15):
+    """ID-Style single-attribute edit. Edit direction comes from the same
+    binary source labels (preds file) that SDFlow.transform uses: add the
+    attribute if the source lacks it, remove it otherwise. alpha scales
+    ID-Style's Delta w (1.0 = its trained operating point)."""
+    direction = 1.0 - 2.0 * (pred[:, attr_global_idx] > 0.5).float()
+    new_latents = model.edit(latent, attr_local_idx, direction, alpha=alpha)
+    edited_face = G([new_latents], input_is_latent=True,
+                    randomize_noise=False)[0].clamp(-1, 1)
+    if face_parser is not None:
+        src_recon = G([latent], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+        edited_face = composite_faces(face_parser, src_recon, edited_face,
+                                      method=composite_method,
+                                      blur_sigma=composite_blur_sigma)
     return edited_face
 
 
@@ -1177,8 +1219,13 @@ def _fmt(summary, pct=False):
 
 @torch.no_grad()
 def evaluate(args):
-    prior, conditioner, G, id_criterion, attr_teacher, \
-        attribute_index, direction_bank, control_encoder = load_models(args)
+    idstyle_model = None
+    if args.method == 'idstyle':
+        idstyle_model, G, id_criterion, attr_teacher, attribute_index = load_idstyle_models(args)
+        prior = conditioner = direction_bank = control_encoder = None
+    else:
+        prior, conditioner, G, id_criterion, attr_teacher, \
+            attribute_index, direction_bank, control_encoder = load_models(args)
 
     clip_judge, indep_id, lpips_fn, indep_teacher, glasses_parser, celeb_judge = \
         build_optional_judges(args, args.attribute_index, id_criterion)
@@ -1223,6 +1270,7 @@ def evaluate(args):
 
     all_results = {
         'config': {
+            'method': args.method,
             'checkpoint_dir': args.checkpoint_dir,
             'step': args.step,
             'num_samples': args.num_samples,
@@ -1258,7 +1306,10 @@ def evaluate(args):
             latent = latent.cuda()
             B = img.size(0)
 
-            _, id_cond, attr_cond = conditioner.make_condition(img, latent, id_criterion)
+            if idstyle_model is None:
+                _, id_cond, attr_cond = conditioner.make_condition(img, latent, id_criterion)
+            else:
+                pred = pred.cuda()
 
             # Source reconstruction (this is what edits are compared against)
             src_face = G([latent], input_is_latent=True,
@@ -1295,20 +1346,29 @@ def evaluate(args):
                 attr_name = ATTR_NAMES.get(args.attribute_index[local_idx],
                                            f'attr{args.attribute_index[local_idx]}')
 
-                edited_face = edit_single_attribute(
-                    prior, conditioner, G, id_criterion,
-                    img, latent, attr_cond, id_cond,
-                    local_idx, edit_scale, direction_bank,
-                    attr_global_idx=args.attribute_index[local_idx],
-                    bypass_glasses_direction_bank=args.bypass_glasses_direction_bank,
-                    face_parser=composite_face_parser,
-                    composite_method=args.composite_method,
-                    composite_blur_sigma=args.composite_blur_sigma,
-                    control_encoder=control_encoder,
-                    controlnet_max_norm=getattr(args, 'controlnet_max_norm', 0.0),
-                    controlnet_disable_attrs=getattr(args, 'controlnet_disable_attrs', None),
-                    controlnet_embed_res=getattr(args, 'controlnet_embed_res', 64),
-                )
+                if idstyle_model is not None:
+                    edited_face = edit_single_attribute_idstyle(
+                        idstyle_model, G, latent, pred, local_idx,
+                        args.attribute_index[local_idx], edit_scale,
+                        face_parser=composite_face_parser,
+                        composite_method=args.composite_method,
+                        composite_blur_sigma=args.composite_blur_sigma,
+                    )
+                else:
+                    edited_face = edit_single_attribute(
+                        prior, conditioner, G, id_criterion,
+                        img, latent, attr_cond, id_cond,
+                        local_idx, edit_scale, direction_bank,
+                        attr_global_idx=args.attribute_index[local_idx],
+                        bypass_glasses_direction_bank=args.bypass_glasses_direction_bank,
+                        face_parser=composite_face_parser,
+                        composite_method=args.composite_method,
+                        composite_blur_sigma=args.composite_blur_sigma,
+                        control_encoder=control_encoder,
+                        controlnet_max_norm=getattr(args, 'controlnet_max_norm', 0.0),
+                        controlnet_disable_attrs=getattr(args, 'controlnet_disable_attrs', None),
+                        controlnet_embed_res=getattr(args, 'controlnet_embed_res', 64),
+                    )
                 edited_256 = F.interpolate(edited_face, (256, 256))
 
                 edit_id_arc = F.normalize(id_criterion.extract_features(edited_256), dim=1)
@@ -1506,6 +1566,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
 
     # Required
+    parser.add_argument('--method', default=None, choices=['sdflow', 'idstyle'],
+                        help='Editor to evaluate. Default: read "method" from the run\'s '
+                             'config.json (train_idstyle.py writes idstyle), else sdflow. '
+                             'With idstyle, --eval_scales are ID-Style\'s intensity multiplier '
+                             'alpha (default 1.0 = its trained operating point).')
     parser.add_argument('--checkpoint_dir', required=True,
                         help='e.g. ./output/SDFlow/v13_stratified_k4')
     parser.add_argument('--step', type=int, default=None,
@@ -1712,11 +1777,21 @@ if __name__ == '__main__':
                         default=[0.80, 0.85, 0.90, 0.95])
 
     args = parser.parse_args()
+    if args.method is None:
+        _cfg = os.path.join(args.checkpoint_dir, 'config.json')
+        args.method = 'sdflow'
+        if os.path.exists(_cfg):
+            with open(_cfg) as _f:
+                args.method = json.load(_f).get('method', 'sdflow')
     args = apply_run_config(args)
+    if args.method == 'idstyle' and not any(
+            t.split('=')[0] == '--eval_scales' for t in sys.argv[1:]):
+        args.eval_scales = [1.0]
 
     # Auto-detect latest step if not specified
     if args.step is None:
-        args.step = _latest_step(args.checkpoint_dir)
+        args.step = _latest_step(args.checkpoint_dir,
+                                 'idstyle' if args.method == 'idstyle' else 'prior')
         if args.step is None:
             raise ValueError(f'No checkpoints found in {args.checkpoint_dir}/save_models/')
         print(f'Auto-detected latest step: {args.step}')

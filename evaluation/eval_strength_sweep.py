@@ -55,12 +55,17 @@ from common.id_loss import IDLoss
 from models.attribute_estimator import AttributeClassifier
 from models.dataset import SDFlowDataset
 from models.editor import SDFlow
+from models.idstyle import IDStyleEditor
 from models.stylegan2.model import Generator
 
 
-def parse_strengths(value):
+def parse_strengths(value, method='sdflow'):
     if value:
         return [float(v) for v in value.split(',')]
+    if method == 'idstyle':
+        # ID-Style's strength is an intensity multiplier on its Delta w
+        # (1.0 = trained operating point), so sweep on both sides of 1.0.
+        return [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
     return [round(i / 10.0, 1) for i in range(1, 11)]
 
 
@@ -454,7 +459,14 @@ def select_recommended_strengths(summary_rows, args):
 
 def main():
     parser = argparse.ArgumentParser(description='Evaluate SDFlow edit strengths and save sweep images.')
-    parser.add_argument('--ckpt_dir', required=True, help='Directory containing conditioner-* and prior-* checkpoints.')
+    parser.add_argument('--ckpt_dir', required=True,
+                        help='sdflow: directory containing conditioner-* and prior-* checkpoints. '
+                             'idstyle: the run root written by training/train_idstyle.py '
+                             '(output/IDStyle/<run_name>).')
+    parser.add_argument('--method', default='sdflow', choices=['sdflow', 'idstyle'],
+                        help='Editor to evaluate. idstyle runs the ID-Style baseline through this '
+                             'exact same metric code; its --strengths are its intensity multiplier '
+                             'alpha (default 0.25..2.0), not SDFlow target-interpolation strengths.')
     parser.add_argument('--ckpt_step', type=int, default=None,
                         help='Checkpoint step to evaluate, e.g. 20000. Default: latest checkpoint.')
     parser.add_argument('--output_dir', default='./output/eval_strength_sweep')
@@ -549,7 +561,7 @@ def main():
         parser.error(f"--attribute_index values must be in [0, 39]; got: {invalid}")
 
     device = torch.device(args.device)
-    strengths = parse_strengths(args.strengths)
+    strengths = parse_strengths(args.strengths, args.method)
     name_by_attr = attr_name_map(args.attribute_index, args.attribute_names)
 
     transform = T.Compose([
@@ -594,32 +606,41 @@ def main():
     for attr_local_idx, attr_global_idx in enumerate(args.attribute_index):
         attr_name = name_by_attr[int(attr_global_idx)]
         print(f'Evaluating {attr_name} ({attr_global_idx})...')
-        transformer = SDFlow(
-            ckpt_dir=args.ckpt_dir,
-            attr_num=int(attr_global_idx),
-            attr_list=args.attribute_index,
-            scale=0.0,
-            device=str(device),
-            id_cond_dim=args.id_cond_dim,
-            id_cond_scale=args.id_cond_scale,
-            attr_backbone=args.attr_backbone,
-            conditioner_backbone=args.conditioner_backbone,
-            clip_model=args.clip_model,
-            fused_hidden_dim=args.fused_hidden_dim,
-            flow_modules=args.flow_modules,
-            num_blocks=args.num_blocks,
-            velocity_field=args.velocity_field,
-            lag_gate_hidden_dim=args.lag_gate_hidden_dim,
-            lag_gate_init_bias=args.lag_gate_init_bias,
-            direction_bank_path=args.direction_bank_path,
-            direction_residual_scale=args.direction_residual_scale,
-            direction_freeze=args.direction_freeze,
-            ckpt_step=args.ckpt_step,
-            bypass_glasses_direction_bank=args.bypass_glasses_direction_bank,
-            guided_delta_max_norm=(
-                args.guided_delta_max_norm if args.guided_delta_max_norm > 0 else None
-            ),
-        )
+        if args.method == 'idstyle':
+            transformer = IDStyleEditor(
+                ckpt_dir=args.ckpt_dir,
+                attr_num=int(attr_global_idx),
+                scale=0.0,
+                device=str(device),
+                ckpt_step=args.ckpt_step,
+            )
+        else:
+            transformer = SDFlow(
+                ckpt_dir=args.ckpt_dir,
+                attr_num=int(attr_global_idx),
+                attr_list=args.attribute_index,
+                scale=0.0,
+                device=str(device),
+                id_cond_dim=args.id_cond_dim,
+                id_cond_scale=args.id_cond_scale,
+                attr_backbone=args.attr_backbone,
+                conditioner_backbone=args.conditioner_backbone,
+                clip_model=args.clip_model,
+                fused_hidden_dim=args.fused_hidden_dim,
+                flow_modules=args.flow_modules,
+                num_blocks=args.num_blocks,
+                velocity_field=args.velocity_field,
+                lag_gate_hidden_dim=args.lag_gate_hidden_dim,
+                lag_gate_init_bias=args.lag_gate_init_bias,
+                direction_bank_path=args.direction_bank_path,
+                direction_residual_scale=args.direction_residual_scale,
+                direction_freeze=args.direction_freeze,
+                ckpt_step=args.ckpt_step,
+                bypass_glasses_direction_bank=args.bypass_glasses_direction_bank,
+                guided_delta_max_norm=(
+                    args.guided_delta_max_norm if args.guided_delta_max_norm > 0 else None
+                ),
+            )
 
         image_rows = [] if args.save_images > 0 else None
         sample_offset = 0
