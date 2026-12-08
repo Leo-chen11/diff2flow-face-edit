@@ -81,9 +81,7 @@ def main():
                           cfg['diffae_weights'], img_size=mc['img_size'])
     enc = unet.encoder
     del unet
-    net = AttDiffGAN(enc, img_size=mc['img_size'], style_dim=mc['style_dim'], d=mc['d'], heads=mc['heads'],
-                     m_layers=mc['m_layers'], e_layers=mc['e_layers'], ff=mc['ff'], t_ch=mc['t_ch'],
-                     t_blocks=mc['t_blocks'], cnn_ch=mc['cnn_ch']).to(device)
+    net = AttDiffGAN.from_cfg(enc, mc).to(device)
     wpath = args.weights or latest_weights(args.run)
     ck = torch.load(wpath, map_location='cpu', weights_only=False)
     net.load_trainable(ck['ema'] if args.which == 'ema' and ck.get('ema') else ck['net'])

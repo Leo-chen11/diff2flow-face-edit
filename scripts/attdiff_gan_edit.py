@@ -87,9 +87,7 @@ def main():
                           img_size=cfg['model_cfg']['img_size'])
     unet = unet.to(device)
     mc = cfg['model_cfg']
-    net = AttDiffGAN(unet.encoder, img_size=mc['img_size'], style_dim=mc['style_dim'], d=mc['d'], heads=mc['heads'],
-                     m_layers=mc['m_layers'], e_layers=mc['e_layers'], ff=mc['ff'], t_ch=mc['t_ch'],
-                     t_blocks=mc['t_blocks'], cnn_ch=mc['cnn_ch']).to(device)
+    net = AttDiffGAN.from_cfg(unet.encoder, mc).to(device)
     ck = torch.load(wpath, map_location='cpu', weights_only=False)
     sd = ck['ema'] if args.which == 'ema' else ck['net']
     if sd is None:

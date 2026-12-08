@@ -144,7 +144,7 @@ def build(args, device, with_cls=True):
     del unet                                   # training needs only the semantic encoder
     net = AttDiffGAN(enc, img_size=args.img_size, style_dim=args.style_dim, d=args.d_model, heads=args.heads, m_layers=args.m_layers,
                      e_layers=args.e_layers, ff=args.d_ff, t_ch=args.t_ch, t_blocks=args.t_blocks,
-                     cnn_ch=args.cnn_ch).to(device)
+                     cnn_ch=args.cnn_ch, e_input=args.e_input).to(device)
     D = FeatureDiscriminator(net.F._feat_ch(), args.d_ch).to(device)
     D.apply(kaiming_init)
     C = DiffAEAttrClassifier(args.cls_ckpt, args.latent_pkl).to(device) if with_cls else None
@@ -206,6 +206,13 @@ def main():
     ap.add_argument('--w_rec', type=float, default=1.0)
     ap.add_argument('--w_adv', type=float, default=1.0)
     ap.add_argument('--w_cls', type=float, default=1.0)
+    # v2 (docs/attdiff_gan_reproduction.md, section 10): the paper's losses as written let E collapse to a code that
+    # makes T return its input, which turns the cycle term into a penalty on the edit; HiSD's style reconstruction
+    # (the translator's source, [34]) is what prevents that, with E reading the encoder feature (the released code's
+    # encoder2 route) so it can read EDITED features without diffusion sampling
+    ap.add_argument('--e_input', default='feat', choices=['feat', 'image'], help='v2 feat; the paper text: image')
+    ap.add_argument('--w_sty', type=float, default=1.0, help='HiSD style reconstruction |E_i(f_ij\') - s_ij\'|_1 (v2)')
+    ap.add_argument('--paper_literal', action='store_true', help='v1: --e_input image --w_sty 0 (the paper as written)')
     # not in the paper (ASSUMPTIONS, docs/attdiff_gan_reproduction.md)
     ap.add_argument('--betas', type=float, nargs=2, default=[0.0, 0.99], help='Adam betas (HiSD / StarGAN v2)')
     ap.add_argument('--gan_loss', default='bce', choices=['bce', 'hinge'], help='bce = the log form of eq. 4')
@@ -237,6 +244,10 @@ def main():
         if getattr(args, k) is None:
             setattr(args, k, os.path.join(os.path.expanduser(args.diffae_dir), 'checkpoints', rel))
         setattr(args, k, os.path.expanduser(getattr(args, k)))
+    if args.paper_literal:
+        args.e_input, args.w_sty = 'image', 0.0
+    if args.w_sty > 0 and args.e_input != 'feat':
+        raise SystemExit('--w_sty needs --e_input feat (E must read edited features)')
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     torch.manual_seed(args.seed); random.seed(args.seed)
     if args.check:
@@ -251,7 +262,8 @@ def main():
 
     net, D, C = build(args, device)
     mods = net.new_modules()
-    opt_g = torch.optim.Adam([{'params': mods['E'].parameters(), 'lr': args.lr},
+    e_params = list(mods['E'].parameters()) + (list(mods['P'].parameters()) if 'P' in mods else [])
+    opt_g = torch.optim.Adam([{'params': e_params, 'lr': args.lr},
                               {'params': mods['T'].parameters(), 'lr': args.lr},
                               {'params': mods['M'].parameters(), 'lr': args.lr_m}], betas=tuple(args.betas))
     opt_d = torch.optim.Adam(D.parameters(), lr=args.lr, betas=tuple(args.betas))
@@ -260,6 +272,9 @@ def main():
     last = os.path.join(args.out, 'last.pt')
     if os.path.exists(last):
         ck = torch.load(last, map_location='cpu', weights_only=False)
+        if ck['cfg'].get('e_input', 'image') != net.cfg['e_input']:
+            raise SystemExit(f'{last} was trained with e_input {ck["cfg"].get("e_input", "image")}, this run is '
+                             f'{net.cfg["e_input"]}: use another --out')
         net.load_trainable(ck['net']); D.load_state_dict(ck['D'])
         opt_g.load_state_dict(ck['opt_g']); opt_d.load_state_dict(ck['opt_d'])
         if ema is not None and ck.get('ema') is not None:
@@ -291,11 +306,11 @@ def main():
             f = net.F.features(x)
         Tr = net.F.translators[i]
 
-        # generator side: M, E (with the shared CNN), T
+        # generator side: M, E, the prior CNN, T
         D.requires_grad_(False)
-        feat = net.E.cnn(x)
-        s_self = net.E(x, i, feat)
-        s_trg = net.M(net.M.sample_z(x.size(0), device), feat, i, jt)
+        prior = net.prior(x)
+        s_self = net.style_feat(f, i) if net.e_input == 'feat' else net.E(x, i, prior)
+        s_trg = net.M(net.M.sample_z(x.size(0), device), prior, i, jt)
         f_rec = Tr(f, s_self)
         f_trg = Tr(f, s_trg)
         f_cyc = Tr(f_trg, s_self)
@@ -304,7 +319,8 @@ def main():
         target = lab.clone(); target[:, i] = jt
         l_cls = F.binary_cross_entropy_with_logits(logits, target)
         l_adv = g_loss_fn(args.gan_loss, D(f_trg, i, jt)) + g_loss_fn(args.gan_loss, D(f_cyc, i, j))
-        l_g = args.w_rec * l_rec + args.w_adv * l_adv + args.w_cls * l_cls
+        l_sty = (net.style_feat(f_trg, i) - s_trg).abs().mean() if args.w_sty > 0 else torch.zeros([], device=device)
+        l_g = args.w_rec * l_rec + args.w_adv * l_adv + args.w_cls * l_cls + args.w_sty * l_sty
         if not torch.isfinite(l_g):
             raise SystemExit(f'non-finite generator loss at step {step + 1} (rec {float(l_rec):.4g} adv '
                              f'{float(l_adv):.4g} cls {float(l_cls):.4g}); {last} holds the last good state')
@@ -326,9 +342,16 @@ def main():
         step += 1
 
         with torch.no_grad():
-            for k, v in (('rec', l_rec), ('adv_g', l_adv), ('cls', l_cls), ('d', l_d),
-                         ('acc_trg', ((logits[:, i] > 0).float() == jt).float().mean()),
-                         ('d_real', torch.sigmoid(d_real).mean())):
+            move = (f_trg - f).abs().mean()
+            stats = [('rec', l_rec), ('adv_g', l_adv), ('cls', l_cls), ('sty', l_sty), ('d', l_d),
+                     ('acc_trg', ((logits[:, i] > 0).float() == jt).float().mean()),
+                     ('d_real', torch.sigmoid(d_real).mean()),
+                     ('move', move / f.abs().mean())]                    # edit size relative to |f|
+            if net.e_input == 'feat':
+                # E read back from the edited feature and applied again: about 1 = E carries the edit, about 0 = E
+                # collapsed to "change nothing" (what v1 did: reference-guided edits were exactly empty)
+                stats.append(('ref_ratio', (Tr(f, net.style_feat(f_trg, i)) - f).abs().mean() / move.clamp(min=1e-8)))
+            for k, v in stats:
                 meter[k] = meter.get(k, 0.0) + float(v)
         if step % args.log_every == 0 or step == total:
             n = args.log_every if step % args.log_every == 0 else step % args.log_every

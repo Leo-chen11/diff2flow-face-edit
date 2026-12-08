@@ -262,12 +262,14 @@ class PriorMapper(nn.Module):
 
 
 class RefineExtractor(nn.Module):
-    """E_i(y): CNN feature patches + learnable token_i -> Transformer -> Linear_i on the token -> s."""
+    """E_i(y): CNN feature patches + learnable token_i -> Transformer -> Linear_i on the token -> s.
+    cnn None: the patches are a given feature map (v2: the frozen DiffAE encoder's 512 x 4 x 4 feature, as the
+    released code feeds the reference through `encoder2`), so E can also read EDITED features during training."""
 
-    def __init__(self, cnn, n_tags=3, d=512, heads=8, layers=4, ff=2048, style_dim=256, n_patch=64):
+    def __init__(self, cnn, n_tags=3, d=512, heads=8, layers=4, ff=2048, style_dim=256, n_patch=64, in_ch=None):
         super().__init__()
         self.cnn = cnn
-        self.proj = nn.Linear(cnn.out_ch, d)
+        self.proj = nn.Linear(cnn.out_ch if cnn is not None else in_ch, d)
         self.token = nn.Parameter(torch.zeros(n_tags, 1, d))       # retrieved by tag i
         self.pos = nn.Parameter(torch.zeros(1, n_patch + 1, d))
         self.tf = _encoder(d, heads, layers, ff)
@@ -399,25 +401,48 @@ class AttributeEditor(nn.Module):
 
 
 class AttDiffGAN(nn.Module):
-    """The trainable part (M, E incl. the shared CNN, T inside F) around a frozen DiffAE encoder; D is separate."""
+    """The trainable part (M, E, the prior CNN, T inside F) around a frozen DiffAE encoder; D is separate.
+    e_input 'image' (v1, the paper's text): E reads the image through the CNN that also gives M its prior.
+    e_input 'feat' (v2): E reads the frozen encoder's feature f (the released code's encoder2 route); the CNN
+    ('P') only gives M its prior."""
 
     def __init__(self, diffae_encoder, img_size=256, style_dim=256, d=512, heads=8, m_layers=4, e_layers=4, ff=2048,
-                 t_ch=512, t_blocks=6, cnn_ch=64, n_tags=len(TAGS)):
+                 t_ch=512, t_blocks=6, cnn_ch=64, n_tags=len(TAGS), e_input='image'):
         super().__init__()
         self.cfg = dict(img_size=img_size, style_dim=style_dim, d=d, heads=heads, m_layers=m_layers,
-                        e_layers=e_layers, ff=ff, t_ch=t_ch, t_blocks=t_blocks, cnn_ch=cnn_ch, n_tags=n_tags)
+                        e_layers=e_layers, ff=ff, t_ch=t_ch, t_blocks=t_blocks, cnn_ch=cnn_ch, n_tags=n_tags,
+                        e_input=e_input)
+        self.e_input = e_input
         out_res = 8 if img_size >= 128 else 4
         cnn = PriorCNN(img_size, cnn_ch, 512, out_res)
         n_tok = out_res * out_res
-        self.E = RefineExtractor(cnn, n_tags, d, heads, e_layers, ff, style_dim, n_tok)
-        self.M = PriorMapper(cnn.out_ch, n_tags, N_ATTR, 4, 32, d, heads, m_layers, ff, style_dim, n_tok)
         self.F = AttributeEditor(diffae_encoder, n_tags, t_ch, t_blocks, style_dim)
-        for mod in (self.E, self.M, self.F.translators):
+        if e_input == 'image':
+            self.E = RefineExtractor(cnn, n_tags, d, heads, e_layers, ff, style_dim, n_tok)
+            self.P = None
+        elif e_input == 'feat':
+            with torch.no_grad():
+                fres = self.F.features(torch.zeros(1, 3, img_size, img_size)).shape[-1]
+            self.E = RefineExtractor(None, n_tags, d, heads, e_layers, ff, style_dim, fres * fres, in_ch=self.F._feat_ch())
+            self.P = cnn
+        else:
+            raise ValueError(e_input)
+        self.M = PriorMapper(cnn.out_ch, n_tags, N_ATTR, 4, 32, d, heads, m_layers, ff, style_dim, n_tok)
+        for mod in (self.E, self.M, self.F.translators) + ((self.P,) if self.P is not None else ()):
             mod.apply(kaiming_init)
+
+    @classmethod
+    def from_cfg(cls, diffae_encoder, mc):
+        """rebuild from a saved model_cfg (runs before v2 have no e_input: 'image')"""
+        keys = ('img_size', 'style_dim', 'd', 'heads', 'm_layers', 'e_layers', 'ff', 't_ch', 't_blocks', 'cnn_ch')
+        return cls(diffae_encoder, **{k: mc[k] for k in keys}, e_input=mc.get('e_input', 'image'))
 
     def new_modules(self):
         """the parameters the optimisers see (the DiffAE encoder parts are frozen and excluded)"""
-        return {'E': self.E, 'M': self.M, 'T': self.F.translators}
+        mods = {'E': self.E, 'M': self.M, 'T': self.F.translators}
+        if self.P is not None:
+            mods['P'] = self.P
+        return mods
 
     def trainable_state_dict(self):
         return {k: m.state_dict() for k, m in self.new_modules().items()}
@@ -427,7 +452,7 @@ class AttDiffGAN(nn.Module):
             m.load_state_dict(sd[k])
 
     def prior(self, x):
-        return self.E.cnn(x)
+        return self.E.cnn(x) if self.P is None else self.P(x)
 
     def style_latent(self, x, i, j, z=None, prior=None):
         prior = self.prior(x) if prior is None else prior
@@ -435,7 +460,15 @@ class AttDiffGAN(nn.Module):
         return self.M(z, prior, i, j)
 
     def style_ref(self, y, i, feat=None):
+        """s from a reference image y (v2: from its encoder feature; pass feat to reuse one already computed)"""
+        if self.e_input == 'feat':
+            return self.E(None, i, self.F.features(y) if feat is None else feat)
         return self.E(y, i, feat)
+
+    def style_feat(self, f, i):
+        """v2 only: s read off an encoder feature, also an edited one (the style reconstruction)"""
+        assert self.e_input == 'feat'
+        return self.E(None, i, f)
 
 
 # ----------------------------------------------------------------------------------------------------------------
