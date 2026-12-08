@@ -422,7 +422,8 @@ class AttDiffGAN(nn.Module):
             self.P = None
         elif e_input == 'feat':
             with torch.no_grad():
-                fres = self.F.features(torch.zeros(1, 3, img_size, img_size)).shape[-1]
+                dev = next(self.F.input_blocks.parameters()).device      # the encoder may already be on the GPU
+                fres = self.F.features(torch.zeros(1, 3, img_size, img_size, device=dev)).shape[-1]
             self.E = RefineExtractor(None, n_tags, d, heads, e_layers, ff, style_dim, fres * fres, in_ch=self.F._feat_ch())
             self.P = cnn
         else:
