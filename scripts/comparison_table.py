@@ -43,7 +43,7 @@ fidelity metrics give for doing nothing.
 Kinds: model (the checkpoint), boundary (InterFaceGAN), linear (the bank's mean direction),
 sdflow (the released checkpoint), lt and styleflow (the baselines retrained by
 scripts/train_baselines.py; --lt_dir / --styleflow_ckpt), adatrans (training/train_adatrans.py or
-the official release; --adatrans_dir), gradctrl (training/train_gradctrl.py; --gradctrl_dir), plugen (training/train_plugen.py; --plugen_dir), deltaedit (the official released model; --deltaedit_dir), noedit.
+the official release; --adatrans_dir), gradctrl (training/train_gradctrl.py; --gradctrl_dir), plugen (training/train_plugen.py; --plugen_dir), deltaedit (the official released model; --deltaedit_dir), idstyle (training/train_idstyle.py; --idstyle_dir), noedit.
 
 --sample_offset N skips the first N test faces (the first 500 are the development set); give
 the same value to scripts/editing_curves.py so the strengths are picked on the same faces.
@@ -92,7 +92,7 @@ METRICS = [
 ]
 PAPER_COLUMNS = ['acc', 'id', 'ssim', 'lpips', 'fid', 'clip_d']
 PER_FACE = ('acc', 'acc_celeb', 'id', 'ssim', 'lpips', 'pres', 'clip', 'clip_d')
-KINDS = ('model', 'boundary', 'interfacegan', 'linear', 'sdflow', 'lt', 'styleflow', 'adatrans', 'gradctrl', 'plugen', 'deltaedit', 'noedit')
+KINDS = ('model', 'boundary', 'interfacegan', 'linear', 'sdflow', 'lt', 'styleflow', 'adatrans', 'gradctrl', 'plugen', 'deltaedit', 'idstyle', 'noedit')
 # the methods that edit FROM a reading of the source (ours: the conditioner, SDFlow: its label estimator,
 # StyleFlow: the r34 labels it is conditioned on) take the reading rule as KIND+cr; the others move along
 # the request whatever the source looks like, so the rule has nothing to act on
@@ -343,7 +343,7 @@ def parse_specs(raw):
 def main(argv=None):
     p = build_parser()
     p.add_argument('--method_spec', action='append', required=True, metavar='NAME:KIND[:CSV]',
-                   help='A method: its name in the table, its kind (model, boundary, interfacegan, linear, sdflow, lt, styleflow, adatrans, gradctrl, plugen, deltaedit, noedit) '
+                   help='A method: its name in the table, its kind (model, boundary, interfacegan, linear, sdflow, lt, styleflow, adatrans, gradctrl, plugen, deltaedit, idstyle, noedit) '
                         'and the curves CSV from scripts/editing_curves.py whose accuracy-vs-strength '
                         'curve picks its strength. Repeatable; order = row order.')
     p.add_argument('--target_acc', nargs='+', type=float, default=[80.0],
@@ -367,6 +367,8 @@ def main(argv=None):
                         'release\'s tnet_<attr>.pth.tar (same parameter names).')
     p.add_argument('--adatrans_dir', default='./output/baselines/adatrans',
                    help='kind adatrans: <dir>/<attr>/model.pth or <dir>/<attr>/save_models/model-latest.')
+    p.add_argument('--idstyle_dir', default='./output/baselines/idstyle',
+                   help='kind idstyle: <dir>/model.pth + config.json (training/train_idstyle.py).')
     p.add_argument('--interfacegan_boundaries', default='./data/interfacegan_boundaries.pth',
                    help='kind interfacegan: scripts/fit_interfacegan.py output.')
     p.add_argument('--deltaedit_dir', default='./data/deltaedit',
@@ -439,6 +441,10 @@ def main(argv=None):
     if 'adatrans' in kinds:
         from scripts.editing_curves import load_adatrans
         ada = load_adatrans(args.adatrans_dir, attrs)
+    ids, ids_attrs = None, []
+    if 'idstyle' in kinds:
+        from models.idstyle import load_idstyle
+        ids, ids_attrs = load_idstyle(args.idstyle_dir, attrs)
     de = None
     if 'deltaedit' in kinds:
         from models.deltaedit import DeltaEdit, parse_prompt_overrides
@@ -526,6 +532,10 @@ def main(argv=None):
         if kind == 'adatrans':
             from models.adatrans import adatrans_edit
             new_lat = adatrans_edit(ada[g], latent, d, sc)       # fractional steps: a partial last step
+            return G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+        if kind == 'idstyle':
+            from models.idstyle import idstyle_edit
+            new_lat = idstyle_edit(ids, latent, ids_attrs.index(g), d, sc)
             return G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
         if kind == 'deltaedit':
             return de.edit(G, latent, de_feat, g, d, sc)

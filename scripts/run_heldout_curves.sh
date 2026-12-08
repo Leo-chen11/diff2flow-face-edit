@@ -10,7 +10,7 @@
 #   STEP     default 130000
 #   SDF      retrained 5-attribute SDFlow ckpt dir (default output/sdflow_original_5attr/save_models,
 #            where scripts/pack_eval_bundle.sh puts it)      SDF_STEP default 17549
-#   METHODS  any of: ours adatrans gradctrl plugen deltaedit sdflow5 lt styleflow interfacegan (default all);
+#   METHODS  any of: ours adatrans gradctrl plugen deltaedit idstyle sdflow5 lt styleflow interfacegan (default all);
 #            interfacegan_lr = the older
 #            InterFaceGAN-style logistic-regression boundaries (not the official fit);
 #            ours_nocr = ours without the reading rule; sdflow5_cr / styleflow_cr = the two conditional
@@ -88,6 +88,8 @@ for m in $METHODS; do
         plugen_interp) run plugen_interp 0 --method plugen --plugen_dir ./output/baselines/plugen \
                           --plugen_others encoded --plugen_mode interp \
                           --scales 0 0.1 0.2 0.3 0.4 0.5 0.75 1 1.5 2 3 4 ;;
+        idstyle)      run idstyle 0 --method idstyle --idstyle_dir ./output/baselines/idstyle \
+                          --scales 0.1 0.25 0.5 0.75 1 1.25 1.5 2 2.5 3 4 ;;
         deltaedit)    run deltaedit 0 --method deltaedit --deltaedit_dir ./data/deltaedit \
                           --scales 0.1 0.25 0.5 0.75 1 1.5 2 3 4 6 8 12 ;;
         sdflow5)      run sdflow5 -5 --method sdflow --sdflow_ckpt_dir "$SDF" --sdflow_step "$SDF_STEP" \
