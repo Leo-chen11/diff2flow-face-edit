@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 534" width="1200" height="534">
+    <style>
+text{font-family:"Noto Sans CJK TC","Noto Sans TC","PingFang TC","Microsoft JhengHei","Space Grotesk",Arial,sans-serif;font-size:13px;fill:#000}
+.b{font-weight:700;font-size:14px}
+.m{fill:#444}
+.p{fill:#000;font-weight:700}
+.zone{fill:#efefef;stroke:#9a9a9a;stroke-width:1}
+.tab{font-weight:700;font-size:15px}
+.bx{fill:#fff;stroke:#000;stroke-width:1.4}
+.fz{fill:#fff;stroke:#000;stroke-width:1.4;stroke-dasharray:6 4}
+.pk{fill:#fff;stroke:#000;stroke-width:3}
+.ar{stroke:#000;stroke-width:1.5;fill:none;marker-end:url(#ah)}
+.rt{stroke:#000;stroke-width:4.5;fill:none;marker-end:url(#ahp)}
+.chip{fill:#000}
+.chipt{fill:#fff;font-weight:700;font-size:13px}
+</style><defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#000"/></marker>
+      <marker id="ahp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto"><path d="M0,0L10,5L0,10z" fill="#000"/></marker>
+    </defs>
+    <!-- zones -->
+    <rect class="zone" x="16" y="16" width="176" height="468" rx="10"/>
+    <rect class="zone" x="212" y="16" width="248" height="228" rx="10"/>
+    <rect class="zone" x="212" y="296" width="248" height="188" rx="10"/>
+    <rect class="zone" x="480" y="16" width="300" height="468" rx="10"/>
+    <rect class="zone" x="800" y="16" width="186" height="468" rx="10"/>
+    <rect class="zone" x="1006" y="16" width="178" height="468" rx="10"/>
+    <text class="tab" x="30" y="40">① 輸入</text>
+    <text class="tab" x="226" y="40">② 條件編碼器</text>
+    <text class="tab" x="226" y="320">③ 目標條件</text>
+    <text class="tab" x="494" y="40">④ 條件流（CNF）</text>
+    <text class="tab" x="814" y="40">⑤ 方向庫</text>
+    <text class="tab" x="1020" y="40">⑥ 生成</text>
+
+    <!-- ① inputs -->
+    <rect class="bx" x="30" y="52" width="148" height="48" rx="6"/>
+    <text class="b" x="104" y="72" text-anchor="middle">照片 x</text><text class="m" x="104" y="91" text-anchor="middle">FFHQ</text>
+    <rect class="pk" x="30" y="124" width="148" height="48" rx="6"/>
+    <text class="b" x="104" y="144" text-anchor="middle">重建圖 x̂ = G(w)</text><text class="p" x="104" y="163" text-anchor="middle">條件與損失都看它</text>
+    <rect class="fz" x="30" y="190" width="148" height="40" rx="6"/>
+    <text x="104" y="215" text-anchor="middle">StyleGAN2 G（凍結）</text>
+    <rect class="bx" x="30" y="246" width="148" height="48" rx="6" style="stroke-width:2.4"/>
+    <text class="b" x="104" y="266" text-anchor="middle">e4e 反演碼 w</text><text class="m" x="104" y="285" text-anchor="middle">W+ 18 × 512</text>
+    <path class="ar" d="M104 246V232"/><path class="ar" d="M104 190V174"/>
+    <text class="m" x="30" y="346">照片只用來取身分；</text>
+    <text class="m" x="30" y="366">屬性一律從重建圖讀。</text>
+    <text class="m" x="30" y="396">流模型編輯的是 w，</text>
+    <text class="m" x="30" y="416">評審看到的也是 G(w)，</text>
+    <text class="m" x="30" y="436">所以起點要描述 G(w)。</text>
+
+    <!-- ② conditioner -->
+    <rect class="fz" x="226" y="52" width="100" height="48" rx="6"/>
+    <text x="276" y="72" text-anchor="middle">ArcFace</text><text class="m" x="276" y="91" text-anchor="middle">凍結</text>
+    <rect class="bx" x="342" y="52" width="104" height="48" rx="6"/>
+    <text x="394" y="72" text-anchor="middle">ID 投影</text><text class="m" x="394" y="91" text-anchor="middle">32 維 × 0.25</text>
+    <rect class="bx" x="226" y="124" width="160" height="48" rx="6"/>
+    <text x="306" y="144" text-anchor="middle">屬性估計器 R50</text><text class="m" x="306" y="163" text-anchor="middle">讀 x̂ → a（5 維）</text>
+    <rect class="chip" x="360" y="116" width="34" height="20" rx="10"/><text class="chipt" x="377" y="131" text-anchor="middle">KD</text>
+    <rect class="bx" x="226" y="190" width="220" height="40" rx="6" style="stroke-width:2.4"/>
+    <text class="b" x="336" y="215" text-anchor="middle">c_src = [ id₃₂ | a₅ ]</text>
+    <path class="ar" d="M178 76H224"/><path class="ar" d="M326 76H340"/>
+    <path class="ar" d="M420 100V188"/><path class="ar" d="M306 172V188"/>
+    <path class="rt" d="M178 148H220" style="stroke-width:3"/>
+    <path class="ar" d="M446 222H540V244"/>
+
+    <!-- ③ target -->
+    <rect class="bx" x="226" y="334" width="220" height="40" rx="6" style="stroke-width:2.4"/>
+    <text class="b" x="336" y="359" text-anchor="middle">c_tgt：只改第 k 維</text>
+    <path class="ar" d="M446 354H708V296"/>
+    <text x="226" y="400">k：五個屬性輪流</text>
+    <text x="226" y="420">a_k &gt; 0.5 就移除，否則加上</text>
+    <text x="226" y="440">強度 s ~ U[0.5, 0.9]</text>
+    <text x="226" y="460">a′_k = a_k + s·(t_k − a_k)</text>
+
+    <!-- ④ CNF -->
+    <rect class="bx" x="494" y="46" width="272" height="160" rx="8" style="fill:#f3f3f3"/>
+    <text class="b" x="508" y="68">速度場 dof（每一步 ODE）</text>
+    <text x="508" y="90">dw/dt = v_attr(w,t,c) + v_base(w,t,c̃)</text>
+    <rect class="pk" x="508" y="104" width="112" height="44" rx="6"/>
+    <text class="b" x="564" y="123" text-anchor="middle">v_attr</text><text class="m" x="564" y="141" text-anchor="middle">看得到屬性 a</text>
+    <text class="b" x="631" y="132" text-anchor="middle">+</text>
+    <rect class="bx" x="642" y="104" width="110" height="44" rx="6"/>
+    <text class="b" x="697" y="123" text-anchor="middle">v_base</text><text class="m" x="697" y="141" text-anchor="middle">c̃：屬性歸零</text>
+    <text class="m" x="508" y="172">v_base 在正、反向都相同；</text>
+    <text class="m" x="508" y="192">v_attr = 0 時，編輯完全回到 w。</text>
+    <rect class="bx" x="494" y="246" width="110" height="48" rx="6"/>
+    <text class="b" x="549" y="266" text-anchor="middle">正向 ODE</text><text class="m" x="549" y="285" text-anchor="middle">w → z ｜ c_src</text>
+    <rect class="chip" x="560" y="222" width="44" height="20" rx="10"/><text class="chipt" x="582" y="237" text-anchor="middle">NLL</text>
+    <circle cx="627" cy="270" r="15" class="bx"/><text class="b" x="627" y="275" text-anchor="middle">z</text>
+    <text class="m" x="627" y="312" text-anchor="middle">N(0, I)</text>
+    <rect class="bx" x="650" y="246" width="116" height="48" rx="6"/>
+    <text class="b" x="708" y="266" text-anchor="middle">反向 ODE</text><text class="m" x="708" y="285" text-anchor="middle">z → w′ ｜ c_tgt</text>
+    <text class="m" x="494" y="396">同一個可逆流：c_src 把 w 送到 z，</text>
+    <text class="m" x="494" y="416">c_tgt 再送回 W+。z 帶著條件沒描述</text>
+    <text class="m" x="494" y="436">的部分（身分、背景），只有改了的</text>
+    <text class="m" x="494" y="456">那一維造成差別。1 個 block，5 × 512。</text>
+
+    <!-- ⑤ bank -->
+    <rect class="bx" x="814" y="52" width="158" height="66" rx="6"/>
+    <text class="b" x="893" y="72" text-anchor="middle">方向庫</text>
+    <text x="893" y="91" text-anchor="middle">每屬性一個 W+ 方向</text>
+    <text class="m" x="893" y="109" text-anchor="middle">Young 只用第 0–10 層</text>
+    <path class="ar" d="M956 118V244"/>
+    <text x="818" y="168">Δ = m·Δ_bank</text>
+    <text x="826" y="188">+ (1−m)·Δ_flow</text>
+    <rect class="bx" x="814" y="246" width="70" height="48" rx="6"/>
+    <text class="b" x="849" y="266" text-anchor="middle">Δ_flow</text><text class="m" x="849" y="285" text-anchor="middle">w′ − w</text>
+    <rect class="bx" x="900" y="246" width="72" height="48" rx="6"/>
+    <text class="b" x="936" y="266" text-anchor="middle">混合</text><text class="m" x="936" y="285" text-anchor="middle">權重 m</text>
+    <text class="b" x="814" y="338">m 隨訓練步數</text>
+    <path d="M826 352V410H966" stroke="#555" fill="none" stroke-width="1"/>
+    <polyline points="826,356 861,406 966,406" fill="none" stroke="#000" stroke-width="3"/>
+    <text class="m" x="826" y="428" text-anchor="middle">50k</text><text class="m" x="861" y="428" text-anchor="middle">70k</text><text class="m" x="962" y="428" text-anchor="end">130k</text>
+    <text class="m" x="874" y="380">前 20k 步 1 → 0</text>
+    <rect class="chip" x="814" y="444" width="158" height="26" rx="13"/><text class="chipt" x="893" y="462" text-anchor="middle">先驗損失 L_prior</text>
+
+    <!-- ⑥ generation -->
+    <text class="m" x="1020" y="76">推論走同一條路：</text>
+    <text class="m" x="1020" y="96">m = 0，方向庫不參與，</text>
+    <text class="m" x="1020" y="116">G 輸出 1024 給使用者。</text>
+    <text class="m" x="1020" y="156">訓練時 y 縮到 256，</text>
+    <text class="m" x="1020" y="176">再送進 ⑦ 的損失。</text>
+    <rect class="bx" x="1020" y="246" width="150" height="48" rx="6" style="stroke-width:2.4"/>
+    <text class="b" x="1095" y="275" text-anchor="middle">w_edit = w + Δ</text>
+    <rect class="fz" x="1020" y="320" width="150" height="40" rx="6"/>
+    <text x="1095" y="345" text-anchor="middle">StyleGAN2 G（凍結）</text>
+    <rect class="pk" x="1020" y="384" width="150" height="56" rx="6"/>
+    <text class="b" x="1095" y="406" text-anchor="middle">編輯圖 y</text><text class="p" x="1095" y="427" text-anchor="middle">→ ⑦ 損失</text>
+    <path class="ar" d="M1095 294V318"/><path class="rt" d="M1095 360V380" style="stroke-width:3"/>
+
+    <!-- the edit route -->
+    <path class="rt" d="M178 270H490"/>
+    <path class="rt" d="M604 270H609" style="stroke-width:3"/>
+    <path class="rt" d="M642 270H647" style="stroke-width:3"/>
+    <path class="rt" d="M766 270H810"/>
+    <path class="rt" d="M884 270H896"/>
+    <path class="rt" d="M972 270H1016"/>
+    <text class="p" x="335" y="262" text-anchor="middle">編輯從 w 出發</text>
+  
+  <g transform="translate(16,512)">
+    <rect x="0" y="-14" width="26" height="18" rx="3" class="bx"/><text x="34" y="0">可訓練</text>
+    <rect x="110" y="-14" width="26" height="18" rx="3" class="fz"/><text x="144" y="0">凍結（不更新）</text>
+    <rect x="290" y="-14" width="26" height="18" rx="3" class="pk"/><text x="324" y="0">編輯路徑上的關鍵方塊</text>
+    <path class="rt" d="M520 -5H560" style="stroke-width:4.5"/><text x="572" y="0">編輯主路徑</text>
+    <rect x="670" y="-15" width="38" height="20" rx="10" class="chip"/><text class="chipt" x="689" y="0" text-anchor="middle">損失</text><text x="716" y="0">黑底白字 = 損失項（見 ⑦）</text>
+    <path class="ar" d="M900 -5H936"/><text x="946" y="0">資料流</text>
+  </g>
+</svg>
