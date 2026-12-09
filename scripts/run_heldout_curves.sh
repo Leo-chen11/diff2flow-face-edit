@@ -11,6 +11,7 @@
 #   SDF      retrained 5-attribute SDFlow ckpt dir (default output/sdflow_original_5attr/save_models,
 #            where scripts/pack_eval_bundle.sh puts it)      SDF_STEP default 17549
 #   METHODS  any of: ours adatrans gradctrl plugen deltaedit idstyle sdflow5 lt styleflow interfacegan (default all);
+#            hedit / latref = image-space editors scored from their images (HEDIT_DIR / LATREF_DIR);
 #            interfacegan_lr = the older
 #            InterFaceGAN-style logistic-regression boundaries (not the official fit);
 #            ours_nocr = ours without the reading rule; sdflow5_cr / styleflow_cr = the two conditional
@@ -107,6 +108,13 @@ for m in $METHODS; do
                       _r=$ROUNDS; ROUNDS=0
                       run hedit 0 --method images --images_dir "${HEDIT_DIR:-./output/hedit}" \
                           --scales ${HEDIT_SCALES:-0 1.5 2.5 3.5 5 7.5 10 12.5 15}
+                      ROUNDS=$_r ;;
+        latref)       # scores the images scripts/latref_run.py made (LATREF_DIR, LATREF_SCALES = the strengths it ran):
+                      # Male / Young / Smiling only (the released model's attributes; docs/latref_baseline.md);
+                      # no coverage rounds: a new strength needs latref_run.py first (it says which are missing)
+                      _r=$ROUNDS; ROUNDS=0
+                      run latref 0 --method images --images_dir "${LATREF_DIR:-./output/latref}" --only_attrs 20 39 31 \
+                          --scales ${LATREF_SCALES:-0 0.3 0.6 0.9 1.2 1.6 2}
                       ROUNDS=$_r ;;
         interfacegan) run interfacegan 0 --method interfacegan \
                           --interfacegan_boundaries ./data/interfacegan_boundaries.pth \
