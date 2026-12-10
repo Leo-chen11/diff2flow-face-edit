@@ -11,7 +11,8 @@
 #   SDF      retrained 5-attribute SDFlow ckpt dir (default output/sdflow_original_5attr/save_models,
 #            where scripts/pack_eval_bundle.sh puts it)      SDF_STEP default 17549
 #   METHODS  any of: ours adatrans gradctrl plugen deltaedit idstyle sdflow5 lt styleflow interfacegan (default all);
-#            hedit / latref = image-space editors scored from their images (HEDIT_DIR / LATREF_DIR);
+#            hedit / flowedit / latref = image-space editors scored from their images (HEDIT_DIR / FLOWEDIT_DIR /
+#            LATREF_DIR);
 #            idstyle_learnable = ID-Style with the paper's learnable layer embedding (IDSTYLE_DIR), the one compared;
 #            idstyle = ID-Style with the released frozen layer masks (supplementary: Eyeglasses never learns);
 #            interfacegan_lr = the older
@@ -114,6 +115,12 @@ for m in $METHODS; do
                       _r=$ROUNDS; ROUNDS=0
                       run hedit 0 --method images --images_dir "${HEDIT_DIR:-./output/hedit}" \
                           --scales ${HEDIT_SCALES:-0 1.5 2.5 3.5 5 7.5 10 12.5 15}
+                      ROUNDS=$_r ;;
+        flowedit)     # scores the images scripts/flowedit_run.py made (FLOWEDIT_DIR, FLOWEDIT_SCALES = the strengths it ran);
+                      # same strength grid as h-Edit; no coverage rounds: a new strength needs flowedit_run.py first
+                      _r=$ROUNDS; ROUNDS=0
+                      run flowedit 0 --method images --images_dir "${FLOWEDIT_DIR:-./output/flowedit}" \
+                          --scales ${FLOWEDIT_SCALES:-0 1.5 2.5 3.5 5 7.5 10 12.5 15}
                       ROUNDS=$_r ;;
         latref)       # scores the images scripts/latref_run.py made (LATREF_DIR, LATREF_SCALES = the strengths it ran):
                       # Male / Young / Smiling only (the released model's attributes; docs/latref_baseline.md);
