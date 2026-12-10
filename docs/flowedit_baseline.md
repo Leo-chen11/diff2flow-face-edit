@@ -63,6 +63,12 @@ git clone https://github.com/yl4467/flow_edit ~/flow_edit && cd ~/flow_edit && g
 
 應該看到 `40c9a17`。還沒有 `edit_p2p` 環境的話，照 `docs/hedit_baseline.md` 3.1 建（或 `conda env create -f ~/flow_edit/environment_p2p.yaml`，同名同版本）。
 
+FlowEdit 比 h-Edit 多 import 了 scikit-learn（`inversion/p2p_h_edit.py`），它的 `environment_p2p.yaml` 沒列，要補裝（1.3.2 是最後一個支援 Python 3.8 的版本）：
+
+```bash
+conda activate edit_p2p && pip install "scikit-learn==1.3.2"
+```
+
 ### 5.2 匯出臉（`sdflow` 環境）
 
 和 h-Edit 同一組臉，資料夾分開：
