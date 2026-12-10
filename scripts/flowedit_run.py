@@ -22,9 +22,14 @@ environments never mix.
 
 What is fixed, and why (every choice is written to <images_dir>/flowedit_config.json; a second run with other
 settings into the same folder is refused, so a curve never mixes settings):
-  * method       main_flowedit.py's defaults: 50 steps, random (edit-friendly) inversion (eta 1), w_orig 1,
-                 one optimisation step, P2P cross / self attention 0.4 / 0.35, local blend on the subject word,
-                 word re-weighting 2.0 on the blend word plus preprocessing()'s heuristic. The edit step inside
+  * method       main_flowedit.py as the README's recommended command runs it: 50 steps, random (edit-friendly)
+                 inversion (eta 1), w_orig 1, one optimisation step. That command leaves --mode at its default
+                 "guide", and main_flowedit.py builds a Prompt-to-Prompt controller only for a mode ending in "p2p",
+                 so the official run registers a plain AttentionStore: no attention replacement, no re-weighting,
+                 no local blend (its --xa / --sa do nothing), although the README calls it "FlowEdit with P2P".
+                 --controller store (default) is that; --controller p2p is the README's description (P2P cross /
+                 self 0.4 / 0.35, local blend on the subject word, word weight 2.0 plus preprocessing()'s
+                 heuristic, as main_flowedit.py builds it for a p2p mode), a variant to report as such. The edit step inside
                  h_Edit_p2p_flowedit_w_guide is hard-coded (-0.35 * correction, the reconstruction term commented
                  out), so --weight_reconstruction has no effect there; it is not exposed here
   * strength     w_edit (cfg_tar) swept over --strengths, with w^_orig (cfg_src_edit) tied to it as
@@ -74,6 +79,8 @@ def main():
     p.add_argument('--cfg_src', type=float, default=1.0, help='w_orig (inversion and reconstruction)')
     p.add_argument('--steps', type=int, default=50)
     p.add_argument('--skip', type=int, default=0)
+    p.add_argument('--controller', choices=['store', 'p2p'], default='store',
+                   help='store: what the official command runs (no P2P); p2p: the README\'s "with P2P" variant')
     p.add_argument('--xa', type=float, default=0.4)
     p.add_argument('--sa', type=float, default=0.35)
     p.add_argument('--model_id', default='CompVis/stable-diffusion-v1-4')
@@ -126,10 +133,12 @@ def main():
 
     cfg = {'method': 'FlowEdit (h_Edit_p2p_flowedit_w_guide)', 'model_id': args.model_id, 'steps': args.steps,
            'skip': args.skip, 'eta': 1.0, 'cfg_src': args.cfg_src, 'orig_ratio': args.orig_ratio,
-           'xa': args.xa, 'sa': args.sa, 'optimization_steps': 1, 'seed': args.seed,
+           'controller': args.controller, 'optimization_steps': 1, 'seed': args.seed,
            'seeding': 'one seed per face x attribute, the edit continuing its draws (check)' if args.official_rng
            else 'inversion per face x attribute, edit per face x attribute x strength',
            'prompts': {a: {k: list(v) for k, v in dv.items()} for a, dv in prompts.items()}}
+    if args.controller == 'p2p':
+        cfg.update(xa=args.xa, sa=args.sa)
     cfg_path = os.path.join(args.images_dir, 'flowedit_config.json')
     if os.path.exists(cfg_path):
         old = json.load(open(cfg_path))
@@ -165,7 +174,7 @@ def main():
     from utils.utils import tensor_to_pil
     from inversion.ddpm_inversion import inversion_forward_process_ddpm
     from inversion.p2p_h_edit import h_Edit_p2p_flowedit_w_guide
-    from p2p.ptp_classes import load_512
+    from p2p.ptp_classes import AttentionStore, load_512
     from p2p.ptp_utils import register_attention_control
     from p2p.ptp_controller_utils import make_controller, preprocessing
 
@@ -210,16 +219,19 @@ def main():
         _, zs, wts, _ = inversion_forward_process_ddpm(pipe, w0, etas=1.0, prompt=src, cfg_scale_src=args.cfg_src,
                                                        num_inference_steps=args.steps, prog_bar=False)
         for s, path in sorted(missing.items()):
-            # the controller exactly as main_flowedit.py builds it (mode "guide": word weight 2.0)
-            _, eq_heur = preprocessing(src, tar, is_global_edit=True)
-            eq = {'words': (blended_word[1],), 'values': (2.0,)}
-            if eq_heur is not None:
-                eq = {'words': eq['words'] + eq_heur['words'], 'values': eq['values'] + eq_heur['values']}
-            controller = make_controller(prompts=[src, tar],
-                                         is_replace_controller=len(src.split(' ')) == len(tar.split(' ')),
-                                         cross_replace_steps=args.xa, self_replace_steps=args.sa,
-                                         blend_word=((blended_word[0],), (blended_word[1],)), equilizer_params=eq,
-                                         num_steps=after, tokenizer=pipe.tokenizer, device=pipe.device)
+            if args.controller == 'store':    # main_flowedit.py for a mode not ending in "p2p" (its default)
+                controller = AttentionStore()
+            else:                               # main_flowedit.py for a p2p mode (word weight 2.0)
+                _, eq_heur = preprocessing(src, tar, is_global_edit=True)
+                eq = {'words': (blended_word[1],), 'values': (2.0,)}
+                if eq_heur is not None:
+                    eq = {'words': eq['words'] + eq_heur['words'], 'values': eq['values'] + eq_heur['values']}
+                controller = make_controller(prompts=[src, tar],
+                                             is_replace_controller=len(src.split(' ')) == len(tar.split(' ')),
+                                             cross_replace_steps=args.xa, self_replace_steps=args.sa,
+                                             blend_word=((blended_word[0],), (blended_word[1],)),
+                                             equilizer_params=eq, num_steps=after, tokenizer=pipe.tokenizer,
+                                             device=pipe.device)
             register_attention_control(pipe, controller)
             cfgs = [args.cfg_src, max(args.cfg_src, args.orig_ratio * s), s]
             if not args.official_rng:
