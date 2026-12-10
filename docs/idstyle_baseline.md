@@ -51,30 +51,38 @@ ID-Style 沒有強度輸入，訓練時學的就是一次完整的編輯。
 
 ## 5. 指令
 
+**比較用的主版本是 `--layer_embedding learnable`**（`output/baselines/idstyle_learnable`）。
+官方的凍結遮罩只讓 Eyeglasses 動第 2–3 層，用我們的 teacher 訓練 100k 步 cls_15 一直停在 ~7.0，Eyeglasses 在所有 α 都是 0%。
+換成論文 Eq. 5 的可學習 layer embedding 後，約 1000 步 cls_15 就降下來，α = 1 時 Eyeglasses 99.2%。
+官方遮罩版（`output/baselines/idstyle`）只放在補充資料，說明差異來自遮罩。
+
 ```bash
 pip install adabelief-pytorch
-python training/train_idstyle.py --out ./output/baselines/idstyle --attrs 15 20 39 31 5
+python training/train_idstyle.py --out ./output/baselines/idstyle_learnable \
+    --attrs 15 20 39 31 5 --layer_embedding learnable
 ```
 
 ```bash
-# 曲線（和其他方法同一組臉、同一組評審）
-RUN=output/<run> STEP=<step> METHODS="idstyle" bash scripts/run_heldout_curves.sh
+# 曲線（和其他方法同一組臉、同一組評審）→ <curves>/idstyle_learnable_off500.csv
+RUN=output/<run> STEP=<step> FACE_SET=consensus METHODS="idstyle_learnable" \
+    bash scripts/run_heldout_curves.sh
 ```
 
+`run_consensus_pipeline.sh`、`accuracy_ladder.py`、`method_table.py`、`plot_all_methods.sh` 都已經讀 `idstyle_learnable_off500.csv`；
+`IDSTYLE_DIR` 可改模型路徑，`pack_eval_bundle.sh` 用 `IDSTYLE=` 指定要打包的資料夾。
+
 ```bash
-# 或單獨跑
+# 補強度（例：Eyeglasses 在 α 0.5→1.0 之間跳太快）：另存一份再合併
 python -m scripts.editing_curves --checkpoint_dir output/<run> --step <step> \
-    --method idstyle --idstyle_dir ./output/baselines/idstyle \
-    --scales 0.1 0.25 0.5 0.75 1 1.25 1.5 2 2.5 3 4 [和其他方法相同的評審 / 臉的參數]
-```
-
-```bash
-# 表格：comparison_table.py 加一列
---method_spec "ID-Style:idstyle:<curves>/idstyle_off500.csv"
+    --method idstyle --idstyle_dir ./output/baselines/idstyle_learnable \
+    --scales 0.6 0.65 0.7 0.8 0.85 0.9 [和主曲線相同的評審 / 臉的參數] \
+    --out_csv <curves>/idstyle_learnable_extra.csv
+python -m scripts.ladder_check merge <curves>/idstyle_learnable_off500.csv \
+    <curves>/idstyle_learnable_extra.csv --out <curves>/idstyle_learnable_off500.csv
 ```
 
 ## 6. 論文要寫的
 
 - ID-Style 是用我們的資料、generator、teacher、ID 網路重訓的，超參數照官方 `train.sh`。
-- 第 3 節那幾項差異，特別是 Bangs 用的是可學習的 layer embedding。
+- 第 3 節那幾項差異。主版本所有屬性都用論文 Eq. 5 的可學習 layer embedding（官方程式碼是寫死的遮罩，Eyeglasses 在它的第 2–3 層學不起來）。
 - 訓練量：100k × batch 2 = 20 萬個 latent，每個做 M 次編輯。

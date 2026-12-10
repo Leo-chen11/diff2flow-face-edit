@@ -17,6 +17,7 @@
 #   RUN        the run dir (required)            STEP      its step (default 130000)
 #   SDF        retrained SDFlow ckpt dir         SDF_STEP  default 17549   (skipped when unset)
 #   ADA LT STYLEFLOW GRADCTRL PLUGEN   baseline dirs (default output/baselines/<name>)
+#   IDSTYLE    default output/baselines/idstyle_learnable
 #   DELTAEDIT  default data/deltaedit
 #   N_TEST     test images to pack (default 1000: covers --sample_offset 500 --num_samples 500)
 #   BASELINES_ONLY=1   only the files the methods other than our model need that a first bundle may
@@ -44,6 +45,7 @@ LT=${LT:-output/baselines/lt}
 STYLEFLOW=${STYLEFLOW:-output/baselines/styleflow}
 GRADCTRL=${GRADCTRL:-output/baselines/gradctrl}
 PLUGEN=${PLUGEN:-output/baselines/plugen}
+IDSTYLE=${IDSTYLE:-output/baselines/idstyle_learnable}
 DELTAEDIT=${DELTAEDIT:-data/deltaedit}
 DATA=${DATA:-1}
 N_TEST=${N_TEST:-1000}
@@ -96,6 +98,7 @@ if [ "$BASELINES_ONLY" != 1 ]; then
 fi
 add "$GRADCTRL" output/baselines/gradctrl
 add "$PLUGEN" output/baselines/plugen
+add "$IDSTYLE" output/baselines/idstyle_learnable
 add "$DELTAEDIT" data/deltaedit
 
 if [ "$DATA" = 1 ] && [ "$BASELINES_ONLY" != 1 ] && [ -f data/ffhq.txt ]; then

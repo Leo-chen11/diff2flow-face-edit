@@ -12,6 +12,8 @@
 #            where scripts/pack_eval_bundle.sh puts it)      SDF_STEP default 17549
 #   METHODS  any of: ours adatrans gradctrl plugen deltaedit idstyle sdflow5 lt styleflow interfacegan (default all);
 #            hedit / latref = image-space editors scored from their images (HEDIT_DIR / LATREF_DIR);
+#            idstyle_learnable = ID-Style with the paper's learnable layer embedding (IDSTYLE_DIR), the one compared;
+#            idstyle = ID-Style with the released frozen layer masks (supplementary: Eyeglasses never learns);
 #            interfacegan_lr = the older
 #            InterFaceGAN-style logistic-regression boundaries (not the official fit);
 #            ours_nocr = ours without the reading rule; sdflow5_cr / styleflow_cr = the two conditional
@@ -43,7 +45,7 @@ if [ "$FACE_SET" = consensus ]; then OUT=${OUT:-output/curves_consensus}; else O
 if [ -n "${MAX_PER_ATTR:-}" ]; then OUT=${OUT}_cap$MAX_PER_ATTR; fi
 # ID_REF=photo: every edit compared with the original photo (end to end, the e4e inversion included); <OUT>_e2e
 if [ "${ID_REF:-recon}" = photo ]; then OUT=${OUT}_e2e; fi
-METHODS=${METHODS:-ours_nocr sdflow5 styleflow adatrans gradctrl plugen deltaedit lt}
+METHODS=${METHODS:-ours_nocr sdflow5 styleflow adatrans gradctrl plugen deltaedit lt idstyle_learnable}
 J="--independent_attr_weights ./data/r50_celebahq_eval.pth --independent_attr_backbone r50"
 H="--sample_offset 500 --num_samples 500 --face_set $FACE_SET${MAX_PER_ATTR:+ --max_faces_per_attr $MAX_PER_ATTR} --id_reference ${ID_REF:-recon}"
 mkdir -p "$OUT"
@@ -89,7 +91,11 @@ for m in $METHODS; do
         plugen_interp) run plugen_interp 0 --method plugen --plugen_dir ./output/baselines/plugen \
                           --plugen_others encoded --plugen_mode interp \
                           --scales 0 0.1 0.2 0.3 0.4 0.5 0.75 1 1.5 2 3 4 ;;
-        idstyle)      run idstyle 0 --method idstyle --idstyle_dir ./output/baselines/idstyle \
+        idstyle)      # the released layer masks (Eyeglasses only on W+ layers 2-3: it never learns, 0% at every alpha)
+                      run idstyle 0 --method idstyle --idstyle_dir ./output/baselines/idstyle \
+                          --scales 0.1 0.25 0.5 0.75 1 1.25 1.5 2 2.5 3 4 ;;
+        idstyle_learnable)  # the paper's learnable layer embedding (Eq. 5): the ID-Style of the comparison
+                      run idstyle_learnable 0 --method idstyle --idstyle_dir "${IDSTYLE_DIR:-./output/baselines/idstyle_learnable}" \
                           --scales 0.1 0.25 0.5 0.75 1 1.25 1.5 2 2.5 3 4 ;;
         deltaedit)    run deltaedit 0 --method deltaedit --deltaedit_dir ./data/deltaedit \
                           --scales 0.1 0.25 0.5 0.75 1 1.5 2 3 4 6 8 12 ;;

@@ -61,6 +61,7 @@ DEFAULT_RUNS = [                 # no method gets the reading rule (CR); add CR 
     ('AdaTrans', 'adatrans_off500.csv'), ('DeltaEdit', 'deltaedit_off500.csv'),
     ('GradCtrl', 'gradctrl_off500.csv'), ('PluGeN', 'plugen_off500.csv'),
     ('LT', 'lt_off500.csv'),         # InterFaceGAN is not part of the comparison (add it with --run)
+    ('ID-Style', 'idstyle_learnable_off500.csv'),
 ]
 
 
