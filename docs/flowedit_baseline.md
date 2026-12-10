@@ -23,6 +23,8 @@ FlowEdit：Li et al., *Pixel-Perfect Puppetry: Precision-Guided Enhancement for 
 | 人臉評估 | 沒有（`evaluation/` 只有 PIE-Bench 指標） | 用我們的評審 |
 | 亂數種子 | `main_flowedit.py` 沒設 | 我們每次編輯前設種子（第 4 節） |
 
+**驗證**：在 CPU 上用隨機權重的小型 SD（和 SD v1 同樣的 UNet 層級、64×64 latent、真的 CLIP 詞表），拿官方 `main_flowedit.py`（只把裝置、模型路徑、圖片路徑換成本機，並在反演前設同一個種子）和 `flowedit_run.py --official_rng` 編輯同一張臉：輸出逐像素相同（最大差 0）。兩邊各自重跑也完全一樣。
+
 ## 2. 設定
 
 | 項目 | 設定 | 來源 |
@@ -93,6 +95,25 @@ tail -3 ~/d2f/flowedit_run.log
 
 ```bash
 cd ~/d2f && conda activate sdflow && RUN=output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long STEP=130000 FACE_SET=consensus MAX_PER_ATTR=100 METHODS="flowedit" bash scripts/run_heldout_curves.sh
+```
+
+### 5.6 原圖輸入（補充，協議 B）
+
+FlowEdit 論文編輯的是原始照片；主表讓所有方法都從 e4e 重建圖出發（量的是編輯能力，不混進 e4e 的反演誤差）。
+補充實驗讓 FlowEdit 吃原始照片，做法和 h-Edit 一樣（`docs/hedit_baseline.md` 第 6 節）：臉和要求方向不變，只換輸入。
+
+```bash
+cd ~/d2f && conda activate sdflow && python -m scripts.editing_curves --checkpoint_dir output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long --step 130000 --independent_attr_weights ./data/r50_celebahq_eval.pth --independent_attr_backbone r50 --face_set consensus --sample_offset 500 --num_samples 500 --max_faces_per_attr 100 --method images --images_export --images_source photo --images_dir ./output/flowedit_photo
+```
+
+```bash
+cd ~/d2f && conda activate edit_p2p && nohup python -u scripts/flowedit_run.py --flowedit_dir ~/flow_edit --images_dir ./output/flowedit_photo --save_recon > flowedit_photo.log 2>&1 &
+```
+
+打分跟原始照片比（輸出到 `output/curves_consensus_cap100_e2e/`）：
+
+```bash
+cd ~/d2f && conda activate sdflow && RUN=output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long STEP=130000 FACE_SET=consensus MAX_PER_ATTR=100 ID_REF=photo FLOWEDIT_DIR=./output/flowedit_photo METHODS="flowedit" bash scripts/run_heldout_curves.sh
 ```
 
 ## 6. 論文要寫的
