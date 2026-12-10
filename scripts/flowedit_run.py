@@ -200,7 +200,9 @@ def main():
             img = pipe.vae.decode(1 / 0.18215 * x).sample
         if img.dim() < 4:
             img = img[None]
-        tensor_to_pil(img)[0].save(path)
+        tmp = path[:-4] + '.part.png'      # written whole, then renamed: a stopped run leaves no half image
+        tensor_to_pil(img)[0].save(tmp)
+        os.replace(tmp, path)
 
     t_all, n_edits = time.time(), 0
     for k, (e, missing) in enumerate(todo):

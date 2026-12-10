@@ -190,7 +190,9 @@ def main():
         with autocast('cuda'), inference_mode():
             img = pipe.vae.decode(1 / 0.18215 * x).sample
         arr = ((img[0].float().clamp(-1, 1) + 1) * 127.5).round().byte().permute(1, 2, 0).cpu().numpy()
-        Image.fromarray(arr).save(path)
+        tmp = path[:-4] + '.part.png'      # written whole, then renamed: a stopped run leaves no half image
+        Image.fromarray(arr).save(tmp)
+        os.replace(tmp, path)
 
     t_all, n_edits = time.time(), 0
     for k, (e, missing) in enumerate(todo):

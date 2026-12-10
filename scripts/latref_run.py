@@ -377,7 +377,9 @@ def main():
             for b, (e, miss) in enumerate(chunk):
                 for s, path in miss.items():
                     os.makedirs(os.path.dirname(path), exist_ok=True)
-                    save_image((gens[s][b:b + 1] + 1) / 2, path)    # manipulate.py's conversion, lossless
+                    tmp = path[:-4] + '.part.png'    # written whole, then renamed: a stopped run leaves no
+                    save_image((gens[s][b:b + 1] + 1) / 2, tmp)     # half-written image a resume would skip
+                    os.replace(tmp, path)                           # (manipulate.py's conversion, lossless)
                     n_edits += 1
             n_done += len(chunk)
             el = time.time() - t_all
