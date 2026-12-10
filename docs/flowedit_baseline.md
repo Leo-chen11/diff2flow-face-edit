@@ -23,7 +23,7 @@ FlowEdit：Li et al., *Pixel-Perfect Puppetry: Precision-Guided Enhancement for 
 | 人臉評估 | 沒有（`evaluation/` 只有 PIE-Bench 指標） | 用我們的評審 |
 | 亂數種子 | `main_flowedit.py` 沒設 | 我們每次編輯前設種子（第 4 節） |
 
-**驗證**：在 CPU 上用隨機權重的小型 SD（和 SD v1 同樣的 UNet 層級、64×64 latent、真的 CLIP 詞表），拿官方 `main_flowedit.py`（只把裝置、模型路徑、圖片路徑換成本機，並在反演前設同一個種子）和 `flowedit_run.py --official_rng` 編輯同一張臉：輸出逐像素相同（最大差 0）。兩邊各自重跑也完全一樣。
+**驗證**：在 CPU 上用隨機權重的小型 SD（和 SD v1 同樣的 UNet 層級、64×64 latent、真的 CLIP 詞表），拿官方 `main_flowedit.py`（只把裝置、模型路徑、圖片路徑換成本機，並在反演前設同一個種子）和 `flowedit_run.py --official_rng` 編輯同一張臉：輸出逐像素相同（最大差 0）。兩邊各自重跑也完全一樣。`--controller p2p` 和官方的 p2p mode（`--mode h_edit_R_p2p`）也逐像素相同。同一個強度單獨跑、或和其他強度一起跑，結果最多差 1 個灰階（0.6% 的值，來自 CPU 執行緒數不同的浮點誤差），不影響評分。
 
 ## 2. 設定
 
