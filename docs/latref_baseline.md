@@ -82,8 +82,10 @@ conda activate latref && pip install torch==1.12.1+cu113 torchvision==0.13.1+cu1
 ```
 
 ```bash
-conda activate latref && pip install pytorch_lightning==1.7.0 torchmetrics==0.11.4 numpy==1.21.5 Pillow==9.2.0 einops lmdb tqdm "protobuf<=3.20.3" gdown
+conda activate latref && python -m pip install "pip<24.1" && pip install pytorch_lightning==1.7.0 torchmetrics==0.11.4 numpy==1.21.5 Pillow==9.2.0 einops lmdb tqdm "protobuf<=3.20.3" gdown
 ```
+
+pip 24.1 起不接受 pytorch_lightning 1.7.0 的套件資訊（`torch (>=1.9.*)` 寫法），會報 `No matching distribution found`，所以先把這個環境的 pip 降到 24.1 以下。
 
 不要裝 xformers：官方環境沒有它，有它的話 attention 會走另一條路，數值會不一樣（腳本偵測到會提醒）。
 
