@@ -56,7 +56,9 @@ CR_RUNS = [('Ours+CR', 'ours_cr0.1_off500.csv'), ('SDFlow+CR', 'sdflow5_cr0.1_of
 DEFAULT_RUNS = NOCR_RUNS + BASE_RUNS
 # methods drawn when their CSV is there and not missed when it is not (an image-space editor scored on a
 # subset, --max_faces_per_attr: scripts/hedit_run.py)
-OPTIONAL_RUNS = [('h-Edit', 'hedit_off500.csv')]
+OPTIONAL_RUNS = [('h-Edit', 'hedit_off500.csv'), ('FlowEdit', 'flowedit_off500.csv'),
+                 ('LatRef-Diff', 'latref_off500.csv'),       # Male / Young / Smiling only
+                 ('FluxSpace', 'fluxspace_off500.csv')]
 
 
 def runs_for(variants='nocr'):
