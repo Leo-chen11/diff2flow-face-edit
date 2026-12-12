@@ -111,13 +111,19 @@ def import_official(fluxspace_dir):
     return flux_semantic_pipeline, commit
 
 
-def encode_prompts(fsp, model_id, prompts, dtype, device, max_sequence_length):
+def encode_prompts(fsp, model_id, prompts, dtype, device, max_sequence_length, offload='none'):
     """The official GenerationPipelineSemantic.encode_prompt for every prompt the run needs, before the transformer
-    is loaded (the T5 encoder and the transformer never share the GPU), then the text encoders are freed."""
+    is loaded (the T5 encoder and the transformer never share the GPU), then the text encoders are freed. With
+    --offload sequential the T5 encoder (9.5 GB in bf16) is offloaded the same way, layer by layer, so a 12 GB card
+    never holds it whole: the same GPU kernels, the same embeddings."""
     import torch
     pipe = fsp.GenerationPipelineSemantic.from_pretrained(model_id, transformer=None, vae=None, torch_dtype=dtype)
     pipe.text_encoder.to(device)
-    pipe.text_encoder_2.to(device)
+    if offload == 'sequential':
+        from accelerate import cpu_offload
+        cpu_offload(pipe.text_encoder_2, execution_device=torch.device(device))
+    else:
+        pipe.text_encoder_2.to(device)
     out = {}
     with torch.no_grad():
         for p in sorted(set(prompts)):
@@ -395,7 +401,7 @@ def main():
 
     need = {''} | {caption(e) for e, _ in todo} | {edits[e['attribute']][e['direction']][0] for e, _ in todo}
     t0 = time.time()
-    emb = encode_prompts(fsp, args.model_id, need, dtype, device, args.max_sequence_length)
+    emb = encode_prompts(fsp, args.model_id, need, dtype, device, args.max_sequence_length, args.offload)
     pipe = load_editor(fsp, args.model_id, dtype, device, args.offload)
     print(f'loaded in {time.time() - t0:.0f}s ({len(need)} prompts encoded)', flush=True)
 

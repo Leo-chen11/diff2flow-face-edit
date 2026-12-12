@@ -86,7 +86,7 @@ FluxSpace：Dalva, Venkatesh, Yanardag, *FluxSpace: Disentangled Semantic Editin
 
 * **GPU**：FLUX.1-dev 的 transformer 在 bf16 是 23.8 GB（22.2 GiB），3090（24 GiB）剛好放得下。文字編碼器只在一開始跑一次，跑完就釋放，不和 transformer 同時佔 GPU。
   * 啟動後會印出 `GPU memory after loading: X of 24.0 GiB free`。如果之後 VAE 那一步出現 `CUDA out of memory`（例如桌面也用這張卡），加 `--offload swap`：VAE 工作時把 transformer 暫時移到 CPU，每張臉多兩次搬移，大約幾秒，圖完全一樣。
-  * 3060（12 GB）只能用 `--offload sequential`（每層用到才搬進 GPU），慢到不實用。
+  * 3060（12 GB）只能用 `--offload sequential`：transformer 和 T5 文字編碼器都放在 CPU 記憶體（WSL 要約 35 GB），每層用到才搬進 GPU，顯存估計約 2–4 GB，圖和不 offload 完全一樣。很慢（每次 transformer 估計 4–6 秒，3090 約 0.7 秒），適合試跑，正式 500 組要約一週。
   * **3090 目前在跑 FlowEdit（約 13 GB）**，兩個放不下，要等 FlowEdit 跑完再試跑 FluxSpace。下面 6.1–6.5 不需要 GPU，現在就可以做。
 * **記憶體（RAM）**：transformer 先載到 CPU 再搬上 GPU，建議 32 GB 以上。用 `free -g` 看。
 * **硬碟**：FLUX.1-dev 下載約 34 GB（放在 `~/.cache/huggingface`），用 `df -h ~` 看。
