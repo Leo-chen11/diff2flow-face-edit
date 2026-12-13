@@ -26,6 +26,9 @@ no Young), weighting each attribute by its number of scored faces -- the like-fo
     python -m scripts.accuracy_ladder --curves output/curves_consensus --pool common --judge r18
     python -m scripts.accuracy_ladder --run Ours=a.csv --run SDFlow=b.csv --targets 40 50 60 70 80 90 95
 
+--compact adds the paper table, ArcFace only (Method | 40% | ... | 100%, -- where not reached):
+    python -m scripts.accuracy_ladder --curves output/curves_consensus --targets 40 50 60 70 80 90 100 --compact
+
 Writes <out_dir>/ladder_<judge>_<pool>.{md,csv,png}: the table (strength / ArcFace / other judge per
 cell, notes under it) and a figure (ArcFace at each matched accuracy, one line per method through its
 points, each line labelled at its end; a missing point is listed in the legend).
@@ -230,6 +233,9 @@ def main():
                    help='all: each method\'s own "All" curve; common: pooled over the attributes every method covers')
     p.add_argument('--attribute', default=None, help='one attribute instead of a pooled curve')
     p.add_argument('--out_dir', default=None, help='default <curves>/ladder')
+    p.add_argument('--compact', action='store_true',
+                   help='also write the paper table: one row per method, one column per accuracy, ArcFace only '
+                        '(-- where the curve does not reach it; the main table says why)')
     args = p.parse_args()
 
     runs = []
@@ -298,6 +304,21 @@ def main():
            f'methods; ArcFace and the {other} accuracy can.']
     text = '\n'.join(md) + '\n'
     open(stem + '.md', 'w').write(text)
+    if args.compact:
+        cols = [f'{t:g}%' for t in args.targets]
+        vals = {n: [f'{c[4]:.3f}' if c[0] == 'ok' else '\u2014' for c in row] for n, row in cells.items()}
+        cm = [f'ArcFace at matched {args.judge.upper()} editing accuracy ({scope})', '',
+              '| Method | ' + ' | '.join(cols) + ' |', '|---|' + '---:|' * len(cols)]
+        def label(n):     # a method pooled over fewer attributes than the others says which
+            part = args.pool == 'all' and not args.attribute and len(covered[n]) < len(ATTRS)
+            return f'{n} ({", ".join(covered[n])})' if part else n
+        vals = {label(n): v for n, v in vals.items()}
+        cm += [f'| {n} | ' + ' | '.join(v) + ' |' for n, v in vals.items()]
+        open(stem + '_arcface.md', 'w').write('\n'.join(cm) + '\n')
+        with open(stem + '_arcface.csv', 'w', newline='', encoding='utf-8-sig') as f:   # BOM: Excel reads the dash
+            w = csv.writer(f)
+            w.writerow(['Method'] + cols)
+            w.writerows([n] + v for n, v in vals.items())
     with open(stem + '.csv', 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(['method', 'target', 'status', 'strength', 'r50', 'r18', 'arcface', 'note'])
@@ -311,6 +332,9 @@ def main():
     except Exception as exc:                                                       # noqa: BLE001
         print(f'(no figure: {exc})')
     print(f'saved {stem}.md / .csv / .png / .pdf')
+    if args.compact:
+        print('\n' + open(stem + '_arcface.md').read())
+        print(f'saved {stem}_arcface.md / _arcface.csv (opens in Excel; paste into Word as a table)')
 
 
 if __name__ == '__main__':
