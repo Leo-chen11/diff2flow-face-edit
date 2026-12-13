@@ -1,0 +1,12 @@
+{
+ "Male": {"add": ["a photo of a person", "a photo of a man", "person man"],
+          "remove": ["a photo of a person", "a photo of a woman", "person woman"]},
+ "Young": {"add": ["a photo of a {s}", "a photo of a young {s}", "{s} {s}"],
+           "remove": ["a photo of a {s}", "a photo of an old {s}", "{s} {s}"]},
+ "Smiling": {"add": ["a photo of a {s}", "a photo of a smiling {s}", "{s} {s}"],
+             "remove": ["a photo of a {s}", "a photo of a serious {s}", "{s} {s}"]},
+ "Eyeglasses": {"add": ["a photo of a {s}", "a photo of a {s} with eyeglasses", "{s} {s}"],
+                "remove": ["a photo of a {s}", "a photo of a {s}", "{s} {s}"]},
+ "Bangs": {"add": ["a photo of a {s}", "a photo of a {s} with bangs", "{s} {s}"],
+           "remove": ["a photo of a {s}", "a photo of a {s}", "{s} {s}"]}
+}

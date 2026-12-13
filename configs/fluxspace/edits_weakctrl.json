@@ -1,0 +1,12 @@
+{
+ "Eyeglasses": {"add": ["eyeglasses", 1], "remove": ["eyeglasses", -1],
+                "coarse": 0.8, "tau_m": 0.5, "start": 3, "eta": [0, 5, 1.0]},
+ "Smiling": {"add": ["smiling", 1], "remove": ["smiling", -1],
+             "coarse": 0.5, "tau_m": 0.5, "start": 5, "eta": [0, 5, 1.0]},
+ "Young": {"add": ["young", 1], "remove": ["old", 1],
+           "coarse": 0.5, "tau_m": 0.5, "start": 3, "eta": [0, 5, 1.0]},
+ "Male": {"add": ["man", 1], "remove": ["woman", 1],
+          "coarse": 0.5, "tau_m": 0.5, "start": 3, "eta": [0, 8, 1.0]},
+ "Bangs": {"add": ["bangs", 1], "remove": ["bangs", -1],
+           "coarse": 0.5, "tau_m": 0.5, "start": 3, "eta": [0, 5, 1.0]}
+}
