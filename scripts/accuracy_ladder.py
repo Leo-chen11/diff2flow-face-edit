@@ -150,7 +150,17 @@ def ladder(pts, target, key):
 PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
 MARKERS = 'osD^vPXh<>'
 ORDER = ['Ours', 'AdaTrans', 'SDFlow', 'GradCtrl', 'StyleFlow', 'LT', 'PluGeN', 'DeltaEdit']
-EXTRA_STYLE = {'h-Edit': ('#5f5f5f', '*')}    # a 9th method: neutral ink, its own marker, labelled at its end
+# Methods past the 8 colour slots get no 9th hue (a generated or reused hue would read as another method's
+# line): a neutral ink with their own marker AND dash pattern, and the name at the line's end. Dark ink for
+# the StyleGAN / DiffAE editors, lighter ink for the text-to-image diffusion editors.
+EXTRA_STYLE = {
+    'ID-Style':    ('#3a3a3a', 'p', (0, (6, 2))),
+    'LatRef-Diff': ('#3a3a3a', '<', (0, (1.5, 1.5))),
+    'h-Edit':      ('#8c8c8c', '*', '-'),
+    'FlowEdit':    ('#8c8c8c', '>', (0, (6, 2))),
+    'FluxSpace':   ('#8c8c8c', 'd', (0, (1.5, 1.5))),
+}
+EXTRA_DASHES = ['-', (0, (6, 2)), (0, (1.5, 1.5)), (0, (6, 2, 1.5, 2))]
 
 
 def plot(cells, targets, judge, scope, stem):
@@ -162,23 +172,35 @@ def plot(cells, targets, judge, scope, stem):
     import matplotlib.pyplot as plt
     ink, ink2 = '#1f1f1f', '#6b6b6b'
     bases = list(ORDER)                         # a method keeps its colour whichever others are drawn
+    def key(n):                                 # "LatRef-Diff (Male, Young, Smiling)" -> "LatRef-Diff"
+        return n.split(' (')[0].replace('+CR', '')
     for n in cells:
-        b = n.replace('+CR', '')
+        b = key(n)
         if b not in bases:
             bases.append(b)
     known = {n: i for i, n in enumerate(ORDER)}
-    cells = dict(sorted(cells.items(), key=lambda kv: (known.get(kv[0].replace('+CR', ''), 99), '+CR' in kv[0])))
+    cells = dict(sorted(cells.items(), key=lambda kv: (known.get(key(kv[0]), 99), '+CR' in kv[0])))
     fig, ax = plt.subplots(figsize=(8.4, 5.8))
     ends, vals = [], []
+    nobody = [t for i, t in enumerate(targets) if all(row[i][0] != 'ok' for row in cells.values())]
     for k, (n, row) in enumerate(cells.items()):
-        b = bases.index(n.replace('+CR', ''))
-        col, mk = EXTRA_STYLE.get(n.replace('+CR', ''), (PALETTE[b % len(PALETTE)], MARKERS[b % len(MARKERS)]))
+        b = bases.index(key(n))
+        base = key(n)
+        if base in EXTRA_STYLE:
+            col, mk, ls = EXTRA_STYLE[base]
+        elif b < len(PALETTE):
+            col, mk, ls = PALETTE[b], MARKERS[b], '-'
+        else:                       # an unlisted method past the slots: neutral ink, never a cycled hue
+            k2 = b - len(PALETTE)
+            col, mk, ls = '#5f5f5f', '8H*'[k2 % 3], EXTRA_DASHES[k2 % len(EXTRA_DASHES)]
+        if '+CR' in n:
+            ls = '--'
         got = [(t, c[4]) for t, c in zip(targets, row) if c[0] == 'ok']
-        miss = [f'{t:g}' for t, c in zip(targets, row) if c[0] != 'ok']
+        miss = [f'{t:g}' for t, c in zip(targets, row) if c[0] != 'ok' and t not in nobody]  # axis says the rest
         if not got:
             continue
         first = n == 'Ours' or (k == 0 and 'Ours' not in cells)
-        ax.plot([t for t, _ in got], [v for _, v in got], '--' if '+CR' in n else '-', color=col,
+        ax.plot([t for t, _ in got], [v for _, v in got], linestyle=ls, color=col,
                 lw=2.6 if first else 2.0, marker=mk, ms=7, mec='white', mew=1.2, zorder=4 if first else 3,
                 label=n + (f'  (not reached: {", ".join(miss)}%)' if miss else ''))
         ends.append([got[-1][1], got[-1][0], f'{n}  {got[-1][1]:.3f}', first])
@@ -198,7 +220,6 @@ def plot(cells, targets, judge, scope, stem):
                     va='center', fontsize=9.5, color=ink, fontweight='bold' if e[3] else 'normal',
                     arrowprops=dict(arrowstyle='-', color='#c8c8c8', lw=0.8) if e[1] != xmax or abs(y - e[0]) > 1e-9 else None,
                     annotation_clip=False)
-    nobody = [t for i, t in enumerate(targets) if all(row[i][0] != 'ok' for row in cells.values())]
     ax.set_xticks(targets)
     ax.set_xticklabels([f'{t:g}%' + ('\n(not reached\nby any method)' if t in nobody else '') for t in targets])
     span = xmax - min(targets)
@@ -213,8 +234,12 @@ def plot(cells, targets, judge, scope, stem):
     for sp in ('left', 'bottom'):
         ax.spines[sp].set_color('#bdbdbd')
     ax.tick_params(colors=ink2)
-    if ax.get_legend_handles_labels()[0]:
-        ax.legend(loc='lower left', frameon=False, ncol=2, fontsize=8.5)
+    handles = ax.get_legend_handles_labels()[0]
+    if len(handles) > 6:          # many methods: the legend goes under the axes, clear of the lines
+        ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.2 if nobody else -0.13), frameon=False,
+                  ncol=3, fontsize=8.5, handlelength=3.2)
+    elif handles:
+        ax.legend(loc='lower left', frameon=False, ncol=2, fontsize=8.5, handlelength=3.2)
     fig.subplots_adjust(right=0.78)
     fig.savefig(stem + '.png', dpi=200, bbox_inches='tight')
     fig.savefig(stem + '.pdf', bbox_inches='tight')
@@ -304,14 +329,15 @@ def main():
            f'methods; ArcFace and the {other} accuracy can.']
     text = '\n'.join(md) + '\n'
     open(stem + '.md', 'w').write(text)
+    def label(n):         # a method pooled over fewer attributes than the others says which (table and figure)
+        part = args.pool == 'all' and not args.attribute and len(covered[n]) < len(ATTRS)
+        return f'{n} ({", ".join(covered[n])})' if part else n
+
     if args.compact:
         cols = [f'{t:g}%' for t in args.targets]
         vals = {n: [f'{c[4]:.3f}' if c[0] == 'ok' else '\u2014' for c in row] for n, row in cells.items()}
         cm = [f'ArcFace at matched {args.judge.upper()} editing accuracy ({scope})', '',
               '| Method | ' + ' | '.join(cols) + ' |', '|---|' + '---:|' * len(cols)]
-        def label(n):     # a method pooled over fewer attributes than the others says which
-            part = args.pool == 'all' and not args.attribute and len(covered[n]) < len(ATTRS)
-            return f'{n} ({", ".join(covered[n])})' if part else n
         vals = {label(n): v for n, v in vals.items()}
         cm += [f'| {n} | ' + ' | '.join(v) + ' |' for n, v in vals.items()]
         open(stem + '_arcface.md', 'w').write('\n'.join(cm) + '\n')
@@ -328,7 +354,7 @@ def main():
     print(text)
 
     try:
-        plot(cells, args.targets, args.judge, scope, stem)
+        plot({label(n): row for n, row in cells.items()}, args.targets, args.judge, scope, stem)
     except Exception as exc:                                                       # noqa: BLE001
         print(f'(no figure: {exc})')
     print(f'saved {stem}.md / .csv / .png / .pdf')
