@@ -374,6 +374,10 @@ def main():
                         'score <dir>/edits/<attribute>/s<strength>/<face>.png, --scales being the strengths the editor '
                         'ran (its own units). A missing file stops the script (no face is silently dropped).')
     p.add_argument('--images_export', action='store_true', help='--method images: export the sources (see --images_dir)')
+    p.add_argument('--images_size', type=int, default=512, choices=[512, 1024],
+                   help='--images_export: the sources\' size. 512 (default, every image editor so far); 1024 for an '
+                        'editor run at 1024 (FlowEdit on SD3, scripts/kflowedit_run.py): G\'s own 1024 output, not an '
+                        'upsampled 512. Scoring reads any size (area-resized to 512, then to the judges\' 256)')
     p.add_argument('--images_source', default='recon', choices=['recon', 'photo'],
                    help='--images_export: what the image-space editor gets -- the e4e reconstruction every other '
                         'method edits (recon, the main protocol), or the original photo (photo, the end-to-end '
@@ -658,11 +662,13 @@ def main():
                 if args.method == 'images':
                     face_ids = batch_ids
                 if img_export:
-                    src512 = resize_for_judge(photos if args.images_source == 'photo' else src, (512, 512))
+                    _sz = (args.images_size, args.images_size)
+                    _x = photos if args.images_source == 'photo' else src
+                    src_exp = _x if tuple(_x.shape[-2:]) == _sz else resize_for_judge(_x, _sz)
                     for b in torch.nonzero(keep).flatten().tolist():
                         fp = os.path.join(args.images_dir, 'sources', f'{face_ids[b]}.png')
                         if not os.path.exists(fp):
-                            T.functional.to_pil_image(((src512[b].float().cpu() + 1) / 2).clamp(0, 1)).save(fp)
+                            T.functional.to_pil_image(((src_exp[b].float().cpu() + 1) / 2).clamp(0, 1)).save(fp)
                         # subject: the source caption's noun for a text-guided editor (its source prompt
                         # describes the source image), from the same R50 reading that sets the request
                         img_entries.append({'face': face_ids[b], 'attribute': name(g), 'attr_index': g,
@@ -786,7 +792,7 @@ def main():
         json.dump({'face_set': args.face_set, 'sample_offset': args.sample_offset, 'num_samples': seen,
                    'source': args.images_source,
                    'max_faces_per_attr': args.max_faces_per_attr, 'direction_judge': args.direction_judge,
-                   'source_size': 512, 'entries': img_entries}, open(man, 'w'), indent=1)
+                   'source_size': args.images_size, 'entries': img_entries}, open(man, 'w'), indent=1)
         per = defaultdict(int)
         for e in img_entries:
             per[(e['attribute'], e['direction'])] += 1

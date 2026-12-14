@@ -61,7 +61,8 @@ DEFAULT_RUNS = NOCR_RUNS + BASE_RUNS
 # subset, --max_faces_per_attr: scripts/hedit_run.py)
 OPTIONAL_RUNS = [('h-Edit', 'hedit_off500.csv'), ('FlowEdit', 'flowedit_off500.csv'),
                  ('LatRef-Diff', 'latref_off500.csv'),       # Male / Young / Smiling only
-                 ('FluxSpace', 'fluxspace_off500.csv')]
+                 ('FluxSpace', 'fluxspace_off500.csv'),
+                 ('FlowEdit-SD3', 'kflowedit_off500.csv')]    # Kulikov et al. (scripts/kflowedit_run.py)
 
 
 def runs_for(variants='nocr'):
@@ -159,6 +160,7 @@ EXTRA_STYLE = {
     'h-Edit':      ('#8c8c8c', '*', '-'),
     'FlowEdit':    ('#8c8c8c', '>', (0, (6, 2))),
     'FluxSpace':   ('#8c8c8c', 'd', (0, (1.5, 1.5))),
+    'FlowEdit-SD3': ('#8c8c8c', 'H', (0, (6, 2, 1.5, 2))),
 }
 EXTRA_DASHES = ['-', (0, (6, 2)), (0, (1.5, 1.5)), (0, (6, 2, 1.5, 2))]
 

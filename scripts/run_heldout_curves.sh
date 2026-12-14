@@ -11,8 +11,9 @@
 #   SDF      retrained 5-attribute SDFlow ckpt dir (default output/sdflow_original_5attr/save_models,
 #            where scripts/pack_eval_bundle.sh puts it)      SDF_STEP default 17549
 #   METHODS  any of: ours adatrans gradctrl plugen deltaedit idstyle sdflow5 lt styleflow interfacegan (default all);
-#            hedit / flowedit / latref / fluxspace = image-space editors scored from their images (HEDIT_DIR /
-#            FLOWEDIT_DIR / LATREF_DIR / FLUXSPACE_DIR);
+#            hedit / flowedit / latref / fluxspace / kflowedit = image-space editors scored from their images
+#            (HEDIT_DIR / FLOWEDIT_DIR / LATREF_DIR / FLUXSPACE_DIR / KFLOWEDIT_DIR; kflowedit = Kulikov et al.'s
+#            FlowEdit on SD3, flowedit = Li et al.'s);
 #            idstyle_learnable = ID-Style with the paper's learnable layer embedding (IDSTYLE_DIR), the one compared;
 #            idstyle = ID-Style with the released frozen layer masks (supplementary: Eyeglasses never learns);
 #            interfacegan_lr = the older
@@ -134,6 +135,12 @@ for m in $METHODS; do
                       _r=$ROUNDS; ROUNDS=0
                       run fluxspace 0 --method images --images_dir "${FLUXSPACE_DIR:-./output/fluxspace}" \
                           --scales ${FLUXSPACE_SCALES:-0 1 2 3 5 8 12}
+                      ROUNDS=$_r ;;
+        kflowedit)    # scores the images scripts/kflowedit_run.py made (KFLOWEDIT_DIR, KFLOWEDIT_SCALES = 0 and the n_max it
+                      # ran): FlowEdit of Kulikov et al. on SD3 ("FlowEdit-SD3"); no coverage rounds
+                      _r=$ROUNDS; ROUNDS=0
+                      run kflowedit 0 --method images --images_dir "${KFLOWEDIT_DIR:-./output/kflowedit}" \
+                          --scales ${KFLOWEDIT_SCALES:-0 10 15 20 25 33 40 50}
                       ROUNDS=$_r ;;
         interfacegan) run interfacegan 0 --method interfacegan \
                           --interfacegan_boundaries ./data/interfacegan_boundaries.pth \
