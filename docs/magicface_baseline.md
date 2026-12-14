@@ -75,8 +75,8 @@ SD 1.5（sd-legacy/stable-diffusion-v1-5）會在第一次執行時自動下載�
 `scripts/after_flowedit.sh` 依序做三件事：
 
 1. 等 3090 上的 FlowEdit（`flowedit_run.py`）跑完。如果它中途停了、還沒做完，就自動接著跑，最多試 6 次。
-2. 跑 MagicFace。臉直接用 `output/flowedit` 的 manifest 和 sources，是同一批臉。
-3. 兩個方法都評分（consensus，每個屬性 100 張臉）。
+2. 跑 MagicFace。預設（`MF_FACES=all`）先匯出 consensus 裡**全部**的笑容臉，也就是主表方法評分用的那批臉。這樣笑容表裡每個方法都是同一批臉，不只 100 張。`MF_FACES=cap100` 則改用 `output/flowedit` 的每個屬性 100 張。
+3. 評分：FlowEdit 用它的每個屬性 100 張，寫到 `output/curves_consensus_cap100`；MagicFace（all）寫到 `output/curves_consensus`，和主表方法放在一起。
 
 「跑完了」是由 `flowedit_run.py` 自己判斷的：用同樣的參數執行，它會回報 `0 with images still to make`，不載入模型就結束。
 
@@ -94,6 +94,6 @@ tail -5 ~/d2f/after_flowedit.log
 - `output/magicface/edits/Smiling/s<k>/`：貼回原圖後的結果，拿去評分。
 - `output/magicface/magicface_raw/`：官方裁切框裡的原始輸出。
 - `output/magicface/magicface_prep/`：官方的裁切圖和背景條件圖。
-- `output/curves_consensus/flowedit_off500.csv` 和 `magicface_off500.csv`：分數。
+- `output/curves_consensus_cap100/flowedit_off500.csv`、`output/curves_consensus/magicface_off500.csv`：分數。
 
 預設的環境名稱是 `edit_p2p`（FlowEdit）、`magicface`、`sdflow`（評分）。名稱不同的話，用 `FE_ENV=… MF_ENV=… SCORE_ENV=…` 改。

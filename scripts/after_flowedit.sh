@@ -14,9 +14,13 @@
 #              --strengths 1.5 2.5 3.5 5 7.5]
 #   MF_ENV     conda env of magicface_run.py [magicface]
 #   MF_DIR     the MagicFace clone with its downloaded files [~/MagicFace]
-#   MF_IMAGES  MagicFace's images dir [./output/magicface]; filled from output/flowedit's manifest and sources
+#   MF_IMAGES  MagicFace's images dir [./output/magicface]
+#   MF_FACES   all: every Smiling face of the consensus set, exported here (the faces the main-table methods are
+#              scored on, so the Smiling table compares everyone on the same faces) [all];
+#              cap100: output/flowedit's 100 per attribute (the faces h-Edit / FlowEdit are scored on)
 #   SCORE      1: score both afterwards with run_heldout_curves.sh in SCORE_ENV [1]
-#   SCORE_ENV  [sdflow]; RUN [output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long], STEP [130000]
+#   SCORE_ENV  env of the export and the scoring [sdflow]; RUN [output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_
+#              from50k_long], STEP [130000]
 #   POLL       seconds between checks [600]
 set -u
 cd "$(dirname "$0")/.."
@@ -25,6 +29,9 @@ FE_ARGS=${FE_ARGS:-"--flowedit_dir $HOME/flow_edit --images_dir ./output/flowedi
 MF_ENV=${MF_ENV:-magicface}
 MF_DIR=${MF_DIR:-$HOME/MagicFace}
 MF_IMAGES=${MF_IMAGES:-./output/magicface}
+MF_FACES=${MF_FACES:-all}
+RUN=${RUN:-output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long}
+STEP=${STEP:-130000}
 SCORE=${SCORE:-1}
 SCORE_ENV=${SCORE_ENV:-sdflow}
 POLL=${POLL:-600}
@@ -55,10 +62,22 @@ if [ -z "${FE_DONE:-}" ]; then
     exit 1
 fi
 
-# 2. MagicFace on the same faces (Smiling entries only; resumable)
+# 2. MagicFace (Smiling entries only; resumable). Its faces: exported now (all), or output/flowedit's (cap100)
 mkdir -p "$MF_IMAGES"
-[ -f "$MF_IMAGES/manifest.json" ] || cp ./output/flowedit/manifest.json "$MF_IMAGES/"
-[ -d "$MF_IMAGES/sources" ] || cp -r ./output/flowedit/sources "$MF_IMAGES/"
+if [ ! -f "$MF_IMAGES/manifest.json" ]; then
+    if [ "$MF_FACES" = cap100 ]; then
+        cp ./output/flowedit/manifest.json "$MF_IMAGES/" && cp -r ./output/flowedit/sources "$MF_IMAGES/"
+    else
+        log "exporting every Smiling face of the consensus set"
+        conda activate "$SCORE_ENV"
+        python -m scripts.editing_curves --checkpoint_dir "$RUN" --step "$STEP" \
+            --independent_attr_weights ./data/r50_celebahq_eval.pth --independent_attr_backbone r50 \
+            --face_set consensus --sample_offset 500 --num_samples 500 --only_attrs 31 \
+            --method images --images_export --images_dir "$MF_IMAGES" 2>&1 | tail -2
+        conda deactivate
+        [ -f "$MF_IMAGES/manifest.json" ] || { log "export failed"; exit 1; }
+    fi
+fi
 log "MagicFace starting"
 conda activate "$MF_ENV"
 python -u scripts/magicface_run.py --magicface_dir "$MF_DIR" --weights "$MF_DIR" --images_dir "$MF_IMAGES" --save_recon 2>&1 \
@@ -72,13 +91,16 @@ if [ "$rc" != 0 ] || ! grep -q "^done:" /tmp/after_magicface.log; then
 fi
 log "MagicFace complete"
 
-# 3. score both (consensus faces, 100 per attribute, as the other image editors)
+# 3. score both (consensus faces; FlowEdit on its 100 per attribute)
 if [ "$SCORE" = 1 ]; then
     conda activate "$SCORE_ENV"
     log "scoring"
-    RUN=${RUN:-output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long} STEP=${STEP:-130000} \
-        FACE_SET=consensus MAX_PER_ATTR=100 METHODS="flowedit magicface" FLOWEDIT_SCALES="0 1.5 2.5 3.5 5 7.5" \
-        MAGICFACE_DIR="$MF_IMAGES" bash scripts/run_heldout_curves.sh
+    RUN=$RUN STEP=$STEP FACE_SET=consensus MAX_PER_ATTR=100 METHODS="flowedit" \
+        FLOWEDIT_SCALES="0 1.5 2.5 3.5 5 7.5" bash scripts/run_heldout_curves.sh
+    # all faces: the CSV lands in output/curves_consensus beside the main-table methods'; cap100: in _cap100
+    if [ "$MF_FACES" = cap100 ]; then CAP=100; else CAP=; fi
+    RUN=$RUN STEP=$STEP FACE_SET=consensus MAX_PER_ATTR=$CAP METHODS="magicface" MAGICFACE_DIR="$MF_IMAGES" \
+        bash scripts/run_heldout_curves.sh
     conda deactivate
 fi
 log "all done"
