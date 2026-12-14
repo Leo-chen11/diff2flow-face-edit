@@ -13,7 +13,7 @@
 #   METHODS  any of: ours adatrans gradctrl plugen deltaedit idstyle sdflow5 lt styleflow interfacegan (default all);
 #            hedit / flowedit / latref / fluxspace / kflowedit = image-space editors scored from their images
 #            (HEDIT_DIR / FLOWEDIT_DIR / LATREF_DIR / FLUXSPACE_DIR / KFLOWEDIT_DIR; kflowedit = Kulikov et al.'s
-#            FlowEdit on SD3, flowedit = Li et al.'s);
+#            FlowEdit on SD3, flowedit = Li et al.'s); magicface = MagicFace, Smiling only (MAGICFACE_DIR);
 #            idstyle_learnable = ID-Style with the paper's learnable layer embedding (IDSTYLE_DIR), the one compared;
 #            idstyle = ID-Style with the released frozen layer masks (supplementary: Eyeglasses never learns);
 #            interfacegan_lr = the older
@@ -135,6 +135,12 @@ for m in $METHODS; do
                       _r=$ROUNDS; ROUNDS=0
                       run fluxspace 0 --method images --images_dir "${FLUXSPACE_DIR:-./output/fluxspace}" \
                           --scales ${FLUXSPACE_SCALES:-0 1 2 3 5 8 12}
+                      ROUNDS=$_r ;;
+        magicface)    # scores the images scripts/magicface_run.py made (MAGICFACE_DIR, MAGICFACE_SCALES = 0 and the AU
+                      # variations it ran): Smiling only (an expression editor); no coverage rounds
+                      _r=$ROUNDS; ROUNDS=0
+                      run magicface 0 --method images --images_dir "${MAGICFACE_DIR:-./output/magicface}" --only_attrs 31 \
+                          --scales ${MAGICFACE_SCALES:-0 1 2 3 4 5 6 8 10}
                       ROUNDS=$_r ;;
         kflowedit)    # scores the images scripts/kflowedit_run.py made (KFLOWEDIT_DIR, KFLOWEDIT_SCALES = 0 and the n_max it
                       # ran): FlowEdit of Kulikov et al. on SD3 ("FlowEdit-SD3"); no coverage rounds
