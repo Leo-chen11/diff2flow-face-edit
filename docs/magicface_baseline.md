@@ -47,12 +47,19 @@ conda create -n magicface python=3.10 -y
 ```
 
 ```bash
-conda activate magicface && pip install torch==2.1.1 torchvision==0.16.1 torchaudio==2.1.1 --index-url https://download.pytorch.org/whl/cu118 && pip install -r ~/MagicFace/requirements.txt && pip install "numpy<2" onnxruntime
+conda activate magicface && pip install torch==2.1.1 torchvision==0.16.1 torchaudio==2.1.1 --index-url https://download.pytorch.org/whl/cu118
 ```
 
-最後一個指令的原因：
-- requirements.txt 寫的是 numpy 2.2.1，但 torch 2.1.1 不支援 numpy 2，`torch.from_numpy` 會失敗。
-- InsightFace 需要 onnxruntime，requirements.txt 沒列。用 CPU 版即可，只用來偵測人臉。
+```bash
+conda activate magicface && pip install "numpy<2" "diffusers==0.25.1" "transformers==4.42.4" "huggingface_hub<0.26" "einops==0.8.0" "imageio==2.36.1" "insightface==0.7.3" "matplotlib==3.10.0" "opencv-python==4.10.0.84" "packaging==24.2" "Pillow==11.1.0" "scipy==1.15.0" "tqdm==4.67.1" onnxruntime
+```
+
+不直接用 `pip install -r requirements.txt` 的原因：
+- requirements.txt 寫的是 numpy 2.2.1，但 torch 2.1.1 不支援 numpy 2，pip 會解不出來。
+- 所以這裡逐一列出 requirements.txt 的套件和版本，只把 numpy 改成 1.x。
+- 另外補兩個套件：
+  - `huggingface_hub<0.26`：diffusers 0.25.1 要用的一個函式，在新版裡被拿掉了；
+  - onnxruntime：InsightFace 需要，requirements.txt 沒列。用 CPU 版即可。
 
 如果 insightface 編譯失敗，先安裝編譯工具（`sudo apt install build-essential python3-dev`），再重跑上面的指令。
 
