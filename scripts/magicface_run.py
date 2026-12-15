@@ -215,6 +215,11 @@ def main():
     p.add_argument('--limit', type=int, default=None, help='only the first N Smiling entries')
     p.add_argument('--per_dir', type=int, default=None, help='only the first N entries of each direction')
     p.add_argument('--save_recon', action='store_true', help='also write all-zero AU variation as strength 0')
+    p.add_argument('--det_size', type=int, default=640,
+                   help='InsightFace detection size of both preprocessing steps (official: 640). At 640 the detector '
+                        'scores the large faces of FFHQ-aligned 512 images below its 0.5 threshold for most faces; a '
+                        'smaller size shows it the face smaller. The boxes and landmarks it returns stay in image '
+                        'coordinates, so nothing else changes')
     p.add_argument('--prep_only', action='store_true', help='only the official preprocessing of every face (a check)')
     p.add_argument('--device', default='cuda')
     args = p.parse_args()
@@ -247,7 +252,7 @@ def main():
     cfg = {'method': 'MagicFace (official inference.py, preprocess.py, retrieve_bg.py), pasted back into the '
                      'source frame', 'magicface_commit': commit, 'base_model': args.base_model,
            'weights': args.weights, 'steps': args.steps, 'prompt': PROMPT, 'au_guidance': 'pipeline default (1.5)',
-           'aus': list(args.aus), 'sign': {'add': 1, 'remove': -1}, 'source_size': man.get('source_size', 512),
+           'det_size': args.det_size, 'aus': list(args.aus), 'sign': {'add': 1, 'remove': -1}, 'source_size': man.get('source_size', 512),
            'seed': args.seed, 'seeding': 'a generator seeded with seed + hash(face, attribute) per edit'}
     cfg_path = os.path.join(images_dir, 'magicface_config.json')
     if os.path.exists(cfg_path):
@@ -274,6 +279,9 @@ def main():
     # 1. the official preprocessing of every face still to edit
     t0 = time.time()
     pre, bgm = import_prep(mf)
+    if args.det_size != 640:      # both modules' InsightFace, prepared at import with det_size (640, 640)
+        for m in (pre, bgm):
+            m.app.prepare(ctx_id=0, det_size=(args.det_size, args.det_size))
     prep = os.path.join(images_dir, 'magicface_prep')
     os.makedirs(prep, exist_ok=True)
     M, failed = {}, []
