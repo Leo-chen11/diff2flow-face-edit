@@ -279,9 +279,12 @@ def main():
     # 1. the official preprocessing of every face still to edit
     t0 = time.time()
     pre, bgm = import_prep(mf)
-    if args.det_size != 640:      # both modules' InsightFace, prepared at import with det_size (640, 640)
+    if args.det_size != 640:
+        # both modules' InsightFace were prepared at import with det_size (640, 640), and a second prepare() is
+        # ignored by the detector ("det_size is already set"): set the size its detect() reads
         for m in (pre, bgm):
-            m.app.prepare(ctx_id=0, det_size=(args.det_size, args.det_size))
+            m.app.det_model.input_size = (args.det_size, args.det_size)
+            m.app.det_size = (args.det_size, args.det_size)
     prep = os.path.join(images_dir, 'magicface_prep')
     os.makedirs(prep, exist_ok=True)
     M, failed = {}, []
