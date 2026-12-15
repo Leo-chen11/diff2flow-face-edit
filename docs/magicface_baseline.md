@@ -104,3 +104,16 @@ tail -5 ~/d2f/after_flowedit.log
 - `output/curves_consensus_cap100/flowedit_off500.csv`、`output/curves_consensus/magicface_off500.csv`：分數。
 
 預設的環境名稱是 `edit_p2p`（FlowEdit）、`magicface`、`sdflow`（評分）。名稱不同的話，用 `FE_ENV=… MF_ENV=… SCORE_ENV=…` 改。
+
+## 5. 偵測不到臉的時候
+
+官方 `preprocess.py` 用 InsightFace 找臉，找不到就停（`The input image must contain a face`）。腳本會先把全部的臉都前處理一遍，然後一次列出哪些找不到臉，寫進 `output/magicface/magicface_no_face.json`，再停下來。不會悄悄跳過任何一張臉。
+
+只做前處理、不載入擴散模型的檢查：
+
+```bash
+cd ~/d2f && conda activate magicface && python -u scripts/magicface_run.py --magicface_dir ~/MagicFace --weights ~/MagicFace --images_dir ./output/magicface --prep_only
+```
+
+- 如果**全部**都找不到：是 InsightFace 的模型沒有放對，不是臉的問題。檢查 `utils/third_party_files/models/antelopev2/` 底下是否直接有 `.onnx` 檔。
+- 如果只有**少數幾張**找不到：這是方法本身的限制，要決定怎麼處理再繼續。

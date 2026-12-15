@@ -67,6 +67,15 @@ if [ -z "${FE_DONE:-}" ]; then
     exit 1
 fi
 
+# 1b. score FlowEdit now, whatever happens to MagicFace (a CSV already there is kept)
+if [ "$SCORE" = 1 ]; then
+    act "$SCORE_ENV"
+    log "scoring FlowEdit"
+    RUN=$RUN STEP=$STEP FACE_SET=consensus MAX_PER_ATTR=100 METHODS="flowedit" \
+        FLOWEDIT_SCALES="0 1.5 2.5 3.5 5 7.5" bash scripts/run_heldout_curves.sh
+    deact
+fi
+
 # 2. MagicFace (Smiling entries only; resumable). Its faces: exported now (all), or output/flowedit's (cap100)
 mkdir -p "$MF_IMAGES"
 if [ ! -f "$MF_IMAGES/manifest.json" ]; then
@@ -96,12 +105,10 @@ if [ "$rc" != 0 ] || ! grep -q "^done:" /tmp/after_magicface.log; then
 fi
 log "MagicFace complete"
 
-# 3. score both (consensus faces; FlowEdit on its 100 per attribute)
+# 3. score MagicFace
 if [ "$SCORE" = 1 ]; then
     act "$SCORE_ENV"
-    log "scoring"
-    RUN=$RUN STEP=$STEP FACE_SET=consensus MAX_PER_ATTR=100 METHODS="flowedit" \
-        FLOWEDIT_SCALES="0 1.5 2.5 3.5 5 7.5" bash scripts/run_heldout_curves.sh
+    log "scoring MagicFace"
     # all faces: the CSV lands in output/curves_consensus beside the main-table methods'; cap100: in _cap100
     if [ "$MF_FACES" = cap100 ]; then CAP=100; else CAP=; fi
     RUN=$RUN STEP=$STEP FACE_SET=consensus MAX_PER_ATTR=$CAP METHODS="magicface" MAGICFACE_DIR="$MF_IMAGES" \

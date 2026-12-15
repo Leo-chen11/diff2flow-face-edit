@@ -112,7 +112,10 @@ def prepare(pre, bgm, mf, src, crop_path, bg_path):
     os.chdir(os.path.join(mf, 'utils'))
     try:
         if not os.path.exists(crop_path):
-            pre.crop_one_image(ap.Namespace(img_path=src, save_path=crop_path))
+            try:
+                pre.crop_one_image(ap.Namespace(img_path=src, save_path=crop_path))
+            except AssertionError:          # the official "The input image must contain a face" assertion
+                return None
         if not os.path.exists(bg_path):
             bgm.make_bg_for_one_image(ap.Namespace(img_path=crop_path, save_path=bg_path))
         M = crop_transform(pre, src)
@@ -212,6 +215,7 @@ def main():
     p.add_argument('--limit', type=int, default=None, help='only the first N Smiling entries')
     p.add_argument('--per_dir', type=int, default=None, help='only the first N entries of each direction')
     p.add_argument('--save_recon', action='store_true', help='also write all-zero AU variation as strength 0')
+    p.add_argument('--prep_only', action='store_true', help='only the official preprocessing of every face (a check)')
     p.add_argument('--device', default='cuda')
     args = p.parse_args()
 
@@ -281,11 +285,17 @@ def main():
                     os.path.join(prep, f'{f}_crop.png'), os.path.join(prep, f'{f}_bg.png'))
         if m is None:
             failed.append(f)
+            print(f'  no face found by the official preprocessing in {f}.png', flush=True)
         M[f] = m
+    print(f'preprocessed {len(M)} faces in {time.time() - t0:.0f}s: {len(failed)} without a face', flush=True)
     if failed:
-        raise SystemExit(f'the official preprocessing found no face in {failed}: no face is silently dropped')
+        json.dump(failed, open(os.path.join(images_dir, 'magicface_no_face.json'), 'w'))
+        raise SystemExit(f'the official preprocessing found no face in {len(failed)} of {len(M)} sources '
+                         f'({failed[:20]}{" ..." if len(failed) > 20 else ""}); listed in magicface_no_face.json. '
+                         f'No face is silently dropped: see docs/magicface_baseline.md')
+    if args.prep_only:
+        return
     del pre, bgm
-    print(f'preprocessed {len(M)} faces in {time.time() - t0:.0f}s', flush=True)
 
     # 2. the edits (the working directory is the clone, as for inference.py)
     sys.path.insert(0, mf)
