@@ -37,6 +37,11 @@ SCORE_ENV=${SCORE_ENV:-sdflow}
 POLL=${POLL:-600}
 log() { echo "[$(date '+%m-%d %H:%M')] $*"; }
 source "$(conda info --base)/etc/profile.d/conda.sh" || { log "no conda"; exit 1; }
+# an environment's activate.d scripts may read unset variables (conda's binutils / compiler packages do): run
+# activate and deactivate without set -u, and fail loudly if the environment did not activate
+act() { set +u; conda activate "$1"; local rc=$?; set -u
+        [ "$rc" = 0 ] && [ "${CONDA_DEFAULT_ENV:-}" = "$1" ] || { log "could not activate conda env $1"; exit 1; }; }
+deact() { set +u; conda deactivate; set -u; }
 
 # 1. FlowEdit: wait while it runs; when nothing runs, ask flowedit_run.py whether images are missing (it resumes
 #    them if so), until it reports none
@@ -47,10 +52,10 @@ for attempt in 1 2 3 4 5 6; do
     done
     sleep 60                                   # the GPU frees up
     log "FlowEdit not running: checking it (attempt $attempt)"
-    conda activate "$FE_ENV"
+    act "$FE_ENV"
     PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:128 python -u scripts/flowedit_run.py $FE_ARGS 2>&1 \
         | tee -a flowedit_run.log | tee /tmp/after_flowedit_attempt.log | grep -v "^\s*$" | tail -3
-    conda deactivate
+    deact
     if grep -q ", 0 with images still to make" /tmp/after_flowedit_attempt.log; then
         log "FlowEdit complete"
         FE_DONE=1
@@ -69,21 +74,21 @@ if [ ! -f "$MF_IMAGES/manifest.json" ]; then
         cp ./output/flowedit/manifest.json "$MF_IMAGES/" && cp -r ./output/flowedit/sources "$MF_IMAGES/"
     else
         log "exporting every Smiling face of the consensus set"
-        conda activate "$SCORE_ENV"
+        act "$SCORE_ENV"
         python -m scripts.editing_curves --checkpoint_dir "$RUN" --step "$STEP" \
             --independent_attr_weights ./data/r50_celebahq_eval.pth --independent_attr_backbone r50 \
             --face_set consensus --sample_offset 500 --num_samples 500 --only_attrs 31 \
             --method images --images_export --images_dir "$MF_IMAGES" 2>&1 | tail -2
-        conda deactivate
+        deact
         [ -f "$MF_IMAGES/manifest.json" ] || { log "export failed"; exit 1; }
     fi
 fi
 log "MagicFace starting"
-conda activate "$MF_ENV"
+act "$MF_ENV"
 python -u scripts/magicface_run.py --magicface_dir "$MF_DIR" --weights "$MF_DIR" --images_dir "$MF_IMAGES" --save_recon 2>&1 \
     | tee -a magicface_run.log | tee /tmp/after_magicface.log | grep -E "^done|entries|Error|error"
 rc=${PIPESTATUS[0]}
-conda deactivate
+deact
 if [ "$rc" != 0 ] || ! grep -q "^done:" /tmp/after_magicface.log; then
     log "MagicFace failed (exit $rc): the end of magicface_run.log:"
     tail -5 /tmp/after_magicface.log
@@ -93,7 +98,7 @@ log "MagicFace complete"
 
 # 3. score both (consensus faces; FlowEdit on its 100 per attribute)
 if [ "$SCORE" = 1 ]; then
-    conda activate "$SCORE_ENV"
+    act "$SCORE_ENV"
     log "scoring"
     RUN=$RUN STEP=$STEP FACE_SET=consensus MAX_PER_ATTR=100 METHODS="flowedit" \
         FLOWEDIT_SCALES="0 1.5 2.5 3.5 5 7.5" bash scripts/run_heldout_curves.sh
@@ -101,6 +106,6 @@ if [ "$SCORE" = 1 ]; then
     if [ "$MF_FACES" = cap100 ]; then CAP=100; else CAP=; fi
     RUN=$RUN STEP=$STEP FACE_SET=consensus MAX_PER_ATTR=$CAP METHODS="magicface" MAGICFACE_DIR="$MF_IMAGES" \
         bash scripts/run_heldout_curves.sh
-    conda deactivate
+    deact
 fi
 log "all done"
