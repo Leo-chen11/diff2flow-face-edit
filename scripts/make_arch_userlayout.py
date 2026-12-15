@@ -1,8 +1,15 @@
 """User's own layout of the final-model figure, redrawn with the parts the code has and the drawing lacked.
-Red = added or corrected from the code; a clean all-black copy is written too."""
+Red = added or corrected from the code; a clean all-black copy is written too.
+    python3 scripts/make_arch_userlayout.py docs/final_model_architecture_userlayout [zh|en]"""
 import sys
 
 OUT = sys.argv[1]          # output prefix, e.g. docs/final_model_architecture_userlayout
+LANG = sys.argv[2] if len(sys.argv) > 2 else 'zh'   # zh or en
+EN = {'w → z ｜ C_src': 'w → z | C_src', 'z → w′ ｜ C_tgt': 'z → w′ | C_tgt', '照片 x': 'Photo x', 'e4e 編碼器（凍結）': 'e4e encoder (frozen)', '離線算好、存檔': 'run offline, stored', '重建圖 x̂ = G(w)': 'Recon. x̂ = G(w)', '條件與損失都看它': 'the face being edited', '（凍結）': '(frozen)', 'e4e 反演碼 w': 'e4e latent w', 'W+：18 × 512': 'W+: 18 × 512', 'ID 投影（MLP）': 'ID projection (MLP)', '512 → 256 → 32，× 0.25': '512 → 256 → 32, × 0.25', '訓練時逐維 dropout 0.2': 'per-dim dropout 0.2 (train)', '屬性估計器 R50': 'Attribute estimator R50', '讀 x̂ → a（5 維）': 'reads x̂ → a (5-d)', 'KD：對齊 r34 讀 x̂ 的值': 'KD: match r34 on x̂', '共 37 維': '37-d in total', 'C_tgt：只改第 k 維': 'C_tgt: only dim k changed', '複製 C_src，a′_k = a_k + s·(t_k − a_k)': 'copy of C_src, a′_k = a_k + s·(t_k − a_k)', 's：0.5–0.9（推論可調）': 's: 0.5–0.9 (free at inference)', '複製': 'copy', '速度場 dof（每一步 ODE 都用）': 'Velocity field dof (every ODE step)', 'v_base 的屬性輸入歸零': 'v_base: attribute inputs set to 0', '→ 編輯量只來自 v_attr': '→ the edit comes only from v_attr', '用於': 'used in', '正向 ODE': 'Forward ODE', '反向 ODE': 'Reverse ODE', '混合': 'Mix', '權重 m': 'weight m', '方向庫': 'Direction bank', '每屬性一個 W+ 方向': 'one W+ direction per attribute', 'Young 只用第 0–10 層': 'Young: layers 0–10 only', 'm：50k→70k 步 1→0；推論 m = 0': 'm: 1→0 over steps 50k→70k; m = 0 at inference', '先驗損失 L_prior：Δ_flow 對齊 Δ_bank': 'prior loss L_prior: Δ_flow toward Δ_bank', 'StyleGAN2': 'StyleGAN2', '編輯圖 y': 'Edited image y', '輸出 1024': 'output 1024²', '損失前縮到 256': '→ 256 for losses', '編輯從 w 出發': 'the edit starts from w', '訓練損失（只在訓練時；推論不用）：編輯圖 y 一律跟重建圖 x̂ 比，不跟照片比': 'Training losses (training only, not used at inference): y is always compared with the reconstruction x̂, never with the photo', 'L_tgt  目標': 'L_tgt  target', 'L_pres 屬性保持': 'L_pres preserve', 'L_id   身分': 'L_id   identity', 'L_loc  區域保持': 'L_loc  locality', 'L_reg  W+ 正則': 'L_reg  W+ reg.', 'L_nll  似然': 'L_nll  likelihood', 'L_kd   蒸餾': 'L_kd   distillation', 'L_prior 方向庫先驗': 'L_prior bank prior', '老師 r34 + ConvNeXt-B（凍結）讀 y 第 k 屬性；加上取小、移除取大': 'r34 + ConvNeXt-B (frozen) read attr. k of y; min if adding, max if removing', '其他 4 個屬性：老師讀 y vs 讀 x̂': 'other 4 attributes: teachers on y vs on x̂', 'ArcFace(y) vs ArcFace(x̂)，餘弦 < 0.8 才罰（Young 0.68）': 'ArcFace(y) vs ArcFace(x̂); hinge below cos 0.8 (Young 0.68)', 'BiSeNet 解析（凍結）：編輯區以外，y 要跟 x̂ 一樣': 'BiSeNet parsing (frozen): outside the edited region, y must equal x̂', '‖w_edit − w‖²，分第 0–1 / 2–3 / 4–17 層三段': '‖w_edit − w‖², layers 0–1 / 2–3 / 4–17 weighted separately', '−log p(w | C_src)，正向 ODE': '−log p(w | C_src), forward ODE', '屬性估計器的 a vs r34 讀 x̂': "estimator's a vs r34's reading of x̂", '可訓練': 'trainable', '凍結': 'frozen', '編輯主路徑': 'edit route', '紅色 = 依程式碼補上或修正': 'red = added or corrected from the code', '紅色粗框 = 原圖寫錯的地方': 'thick red = wrong in the original drawing'}
+
+
+def tr(s):
+    return EN.get(s, s) if LANG == 'en' else s
 RED, BLUE = '#d0021b', '#4472c4'
 W, H = 1730, 1000
 parts = []
@@ -21,13 +28,14 @@ def box(x, y, w, h, lines, kind='', bold_first=True, fs=15):
     y0 = y + h / 2 - (n - 1) * lh / 2 + fs * 0.35
     for i, ln in enumerate(lines):
         red = ln.startswith('!')
-        t = ln[1:] if red else ln
+        t = tr(ln[1:] if red else ln)
         c = ' class="r"' if red else ''
         wgt = ' font-weight="700"' if (i == 0 and bold_first) else ''
         parts.append(f'<text{c} x="{x + w / 2}" y="{y0 + i * lh:.1f}" text-anchor="middle" font-size="{fs}"{wgt}>{esc(t)}</text>')
 
 
 def text(x, y, s, red=False, anchor='start', fs=14, bold=False):
+    s = tr(s)
     c = ' class="r"' if red else ''
     b = ' font-weight="700"' if bold else ''
     parts.append(f'<text{c} x="{x}" y="{y}" text-anchor="{anchor}" font-size="{fs}"{b}>{esc(s)}</text>')
@@ -158,6 +166,6 @@ defs = f'''<defs>
 svg = (f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" '
        f'viewBox="0 0 {W} {H}">{style}{defs}<rect width="{W}" height="{H}" fill="#fff"/>' + ''.join(parts) + '</svg>\n')
 open(OUT + '_annotated.svg', 'w', encoding='utf-8').write(svg)
-clean = svg.replace(RED, '#000').replace('紅色 = 依程式碼補上或修正', '').replace('紅色粗框 = 原圖寫錯的地方', '')
+clean = svg.replace(RED, '#000').replace(esc(tr('紅色 = 依程式碼補上或修正')), '').replace(esc(tr('紅色粗框 = 原圖寫錯的地方')), '')
 open(OUT + '_clean.svg', 'w', encoding='utf-8').write(clean)
 print('wrote', OUT + '_annotated.svg', OUT + '_clean.svg')
