@@ -147,7 +147,7 @@ code{font-size:13px;overflow-wrap:anywhere}
 
     <!-- ② conditioner -->
     <rect class="fz" x="226" y="52" width="100" height="48" rx="6"/>
-    <text x="276" y="72" text-anchor="middle">ArcFace</text><text class="m" x="276" y="91" text-anchor="middle">凍結</text>
+    <text x="276" y="72" text-anchor="middle">facenet</text><text class="m" x="276" y="91" text-anchor="middle">凍結</text>
     <rect class="bx" x="342" y="52" width="104" height="48" rx="6"/>
     <text x="394" y="72" text-anchor="middle">ID 投影</text><text class="m" x="394" y="91" text-anchor="middle">32 維 × 0.25</text>
     <rect class="bx" x="226" y="124" width="160" height="48" rx="6"/>
@@ -166,7 +166,7 @@ code{font-size:13px;overflow-wrap:anywhere}
     <path class="ar" d="M446 354H708V296"/>
     <text x="226" y="400">k：五個屬性輪流</text>
     <text x="226" y="420">a_k &gt; 0.5 就移除，否則加上</text>
-    <text x="226" y="440">強度 s ~ U[0.5, 0.9]</text>
+    <text x="226" y="440">強度 s = c_k ± 0.2（c_k 可學）</text>
     <text x="226" y="460">a′_k = a_k + s·(t_k − a_k)</text>
 
     <!-- ④ CNF -->
@@ -246,10 +246,10 @@ code{font-size:13px;overflow-wrap:anywhere}
       <dt>用意</dt><dd>編輯全部在 w 上進行，評審看到的也是 G(w)，所以「這張臉現在是什麼屬性」要從 x̂ 讀，不是從照片讀。照片只拿來取身分特徵。這就是 recon 的改動。</dd></dl>
       <div class="ev">證據：r34 讀照片和讀重建圖落在 0.5 不同邊的比例，Male 4–5%、Young 7–8%、Smiling 約 6%。改讀 x̂ 後，條件編碼器與「r34 讀 x̂」的不一致從 5.1% 降到 2.6%；同 R50 準確率下 ArcFace 在 80% 高 0.007、90% 高 0.0095，最高準確率 96.7% → 99.3%。</div></article>
     <article class="card" id="z2" data-z="z2"><h3><span class="n">②</span>條件編碼器</h3><dl>
-      <dt>做什麼</dt><dd>屬性估計器（ResNet-50，可訓練）讀 x̂，給出 5 個屬性的機率 a：Eyeglasses、Male、Young、Smiling、Bangs。ArcFace（凍結）讀照片，經 ID 投影變成 32 維、乘 0.25，訓練時隨機丟掉 20%。c_src = [id, a]。</dd>
+      <dt>做什麼</dt><dd>屬性估計器（ResNet-50，可訓練）讀 x̂，給出 5 個屬性的機率 a：Eyeglasses、Male、Young、Smiling、Bangs。facenet（InceptionResnetV1，VGGFace2 預訓練，凍結）讀照片，經 ID 投影（512 → 256 → 32）變成 32 維、乘 0.25，訓練時逐維隨機丟掉 20%。c_src = [id, a]。</dd>
       <dt>用意</dt><dd>條件要描述流模型正在處理的這個 w。KD 損失讓 a 貼近「r34 讀 x̂」，條件和它的學習目標描述的是同一張臉。身分條件刻意給得弱（低維、縮小、隨機丟掉），提供身分資訊，但不讓流模型過度依賴它。</dd></dl></article>
     <article class="card" id="z3" data-z="z3"><h3><span class="n">③</span>目標條件</h3><dl>
-      <dt>做什麼</dt><dd>每一步輪流選一個屬性 k（取樣時依分數平衡），a_k &gt; 0.5 就移除，否則加上。強度 s 在 0.5–0.9 隨機，a′_k = a_k + s·(t_k − a_k)；目標 t_k 是眼鏡 0.1 / 0.9，其他 0.2 / 0.8。身分和其他 4 個屬性不變，得到 c_tgt。</dd>
+      <dt>做什麼</dt><dd>每一步輪流選一個屬性 k（取樣時依分數平衡），a_k &gt; 0.5 就移除，否則加上。強度 s = c_k + U(−0.2, 0.2)，c_k 是每個屬性自己學的中心值（初值 1，限制在 0.3–1.5），a′_k = a_k + s·(t_k − a_k)；目標 t_k 是眼鏡 0.1 / 0.9，其他 0.2 / 0.8。身分和其他 4 個屬性不變，得到 c_tgt。</dd>
       <dt>用意</dt><dd>連續強度讓同一個模型做出不同程度的編輯，推論時的強度旋鈕和 7 點曲線都來自這裡。目標不設成 0 / 1，避免把屬性推到極端、連帶改掉身分；年齡和性別最敏感，所以用 0.2 / 0.8。</dd></dl></article>
     <article class="card" id="z4" data-z="z4"><h3><span class="n">④</span>條件流（CNF）</h3><dl>
       <dt>做什麼</dt><dd>連續正規化流：在 c_src 下把 w 積分到 z，再在 c_tgt 下把 z 積分回 w′。速度場是 dof：v_attr 看得到屬性，v_base 的屬性輸入歸零，兩者相加。1 個 block、5 層 512 維。</dd>
@@ -273,7 +273,7 @@ code{font-size:13px;overflow-wrap:anywhere}
     <tbody>
       <tr><td data-l="損失">目標 L_tgt</td><td class="w" data-l="權重">0.6</td><td data-l="比較">兩個凍結老師（r34、ConvNeXt-B）讀 y 的第 k 個屬性，跟軟目標比（老師讀 x̂ 的值往 t_k 走 s）。加上時取兩個老師的較小值，移除時取較大值；兩張圖先過同一個輕微擾動。</td><td data-l="用意">兩個老師都同意才算編輯成功，不能只騙過其中一個評審</td><td data-l="證據">核心項，未拿掉</td></tr>
       <tr><td data-l="損失">屬性保持 L_pres</td><td class="w" data-l="權重">0.6 × 0.6</td><td data-l="比較">其他 4 個屬性：老師讀 y vs 讀 x̂</td><td data-l="用意">只改要改的那個屬性</td><td data-l="證據">核心項，未拿掉</td></tr>
-      <tr><td data-l="損失">身分 L_id</td><td class="w" data-l="權重">0.35</td><td data-l="比較">ArcFace(y) vs ArcFace(x̂) 的餘弦，低於 0.8 才罰（Young 0.68）；開頭有暖身</td><td data-l="用意">守住身分，又不禁止必要的變化（年齡本來就會改臉）</td><td data-l="證據">核心項，未拿掉</td></tr>
+      <tr><td data-l="損失">身分 L_id</td><td class="w" data-l="權重">0.35</td><td data-l="比較">facenet(y) vs facenet(x̂) 的餘弦，低於 0.8 才罰（Young 0.68）；開頭有暖身。訓練用 facenet，評估用 ArcFace（IR-SE50），兩者不同</td><td data-l="用意">守住身分，又不禁止必要的變化（年齡本來就會改臉）</td><td data-l="證據">核心項，未拿掉</td></tr>
       <tr><td data-l="損失">區域保持 L_loc</td><td class="w" data-l="權重">0.5</td><td data-l="比較">BiSeNet 解析 x̂：Eyeglasses 時眼睛周圍以外、其他屬性時擴張後的臉部以外，y 都要跟 x̂ 一樣</td><td data-l="用意">ArcFace 看不到頭髮外緣、衣服、背景被改，這項專門擋這件事</td><td data-l="證據">拿掉：區域保持 80% 時 0.867 → 0.669，背景 PSNR −6.4 dB，不能拿掉</td></tr>
       <tr><td data-l="損失">W+ 分層正則 L_reg</td><td class="w" data-l="權重">0.1</td><td data-l="比較">‖w_edit − w‖²，分第 0–1、2–3、4–17 層三段，每個屬性自己學三段的權重（初值 2.0 / 1.0 / 0.5，下限 0.3，Young 細層下限 0.1）</td><td data-l="用意">不需要的層不要動，編輯小而集中</td><td data-l="證據">核心項，未拿掉</td></tr>
       <tr><td data-l="損失">似然 L_nll</td><td class="w" data-l="權重">1</td><td data-l="比較">−log p(w | c_src)，每維平均</td><td data-l="用意">讓 z 真的是「扣掉條件後的 w」，可逆編輯才成立</td><td data-l="證據">流模型的訓練目標</td></tr>

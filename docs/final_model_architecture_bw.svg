@@ -50,7 +50,7 @@ text{font-family:"Noto Sans CJK TC","Noto Sans TC","PingFang TC","Microsoft Jhen
 
     <!-- ② conditioner -->
     <rect class="fz" x="226" y="52" width="100" height="48" rx="6"/>
-    <text x="276" y="72" text-anchor="middle">ArcFace</text><text class="m" x="276" y="91" text-anchor="middle">凍結</text>
+    <text x="276" y="72" text-anchor="middle">facenet</text><text class="m" x="276" y="91" text-anchor="middle">凍結</text>
     <rect class="bx" x="342" y="52" width="104" height="48" rx="6"/>
     <text x="394" y="72" text-anchor="middle">ID 投影</text><text class="m" x="394" y="91" text-anchor="middle">32 維 × 0.25</text>
     <rect class="bx" x="226" y="124" width="160" height="48" rx="6"/>
@@ -69,7 +69,7 @@ text{font-family:"Noto Sans CJK TC","Noto Sans TC","PingFang TC","Microsoft Jhen
     <path class="ar" d="M446 354H708V296"/>
     <text x="226" y="400">k：五個屬性輪流</text>
     <text x="226" y="420">a_k &gt; 0.5 就移除，否則加上</text>
-    <text x="226" y="440">強度 s ~ U[0.5, 0.9]</text>
+    <text x="226" y="440">強度 s = c_k ± 0.2（c_k 可學）</text>
     <text x="226" y="460">a′_k = a_k + s·(t_k − a_k)</text>
 
     <!-- ④ CNF -->
