@@ -1,3 +1,5 @@
+# 方向庫模式與共識指標（原 readme.md 的技術筆記）
+
 
 
 ## Direction Bank Modes (`--bank_mode`)
