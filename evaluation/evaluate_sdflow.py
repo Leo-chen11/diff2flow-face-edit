@@ -462,7 +462,6 @@ RUN_CONFIG_KEYS = [
     'use_controlnet_injection', 'controlnet_embed_res', 'controlnet_channels',
     'controlnet_hidden_dim', 'controlnet_max_norm', 'controlnet_init_gain',
     'controlnet_per_direction',
-    'instance_mag_gamma', 'instance_mag_use_id', 'instance_mag_wsummary', 'instance_mag_hidden',
 ]
 
 
@@ -494,30 +493,6 @@ def apply_run_config(args):
             print(f'[RunConfig] {key}: {old} -> {new} (from config.json)')
             setattr(args, key, new)
     return args
-
-
-def apply_id_cond_mode(id_cond, mode):
-    """Mechanism check for the identity condition (P4 shuffle test).
-
-    correct: the face's own identity condition (normal inference).
-    shuffle: every sample gets the identity condition of the NEXT sample in
-             the batch (torch.roll by 1) -- a different person, same W+ and
-             attribute transition.
-    zero:    identity condition replaced by zeros.
-    Applied once, so the flow forward/reverse AND the direction bank's
-    instance-magnitude branch all see the same (altered) condition. Identity
-    METRICS are unaffected: they compare the edit against the source image.
-    """
-    if mode == 'correct':
-        return id_cond
-    if mode == 'zero':
-        return torch.zeros_like(id_cond)
-    if mode == 'shuffle':
-        if id_cond.size(0) < 2:
-            print('[WARN] --id_cond_mode shuffle: batch of 1, nothing to shuffle')
-            return id_cond
-        return torch.roll(id_cond, shifts=1, dims=0)
-    raise ValueError(f'unknown id_cond_mode {mode!r}')
 
 
 def _check_load(result, name):
@@ -628,11 +603,6 @@ def load_models(args):
             use_attr_lora=getattr(args, 'use_attr_lora', False),
             attr_lora_rank=getattr(args, 'attr_lora_rank', 4),
             signed_magnitude_input=getattr(args, 'signed_magnitude_input', False),
-            instance_mag_gamma=getattr(args, 'instance_mag_gamma', 0.0),
-            instance_mag_id_dim=(args.id_cond_dim
-                                 if getattr(args, 'instance_mag_use_id', True) else 0),
-            instance_mag_wsummary=getattr(args, 'instance_mag_wsummary', 'mean'),
-            instance_mag_hidden=getattr(args, 'instance_mag_hidden', 128),
         ).to(device).eval()
         if os.path.exists(db_ckpt_path):
             # The frozen direction_units are a registered buffer, so they live
@@ -860,8 +830,7 @@ def edit_single_attribute(prior, conditioner, G, id_criterion,
         attr_delta = new_attr_cond - attr_cond
         batch_attr_idx = torch.full((B,), attr_local_idx, device=device, dtype=torch.long)
         guided_delta = direction_bank(flow_delta, attr_delta,
-                                      attr_idx=batch_attr_idx, latent=latent,
-                                      id_cond=id_cond)
+                                      attr_idx=batch_attr_idx, latent=latent)
         new_latents = latent + guided_delta
         # controlnet_disable_attrs: some attributes (e.g. eyeglasses) need the
         # ControlNet feature-map injection to synthesize structure the W+
@@ -946,8 +915,7 @@ def edit_sequential_attribute(prior, conditioner, G, id_criterion,
         attr_delta = new_attr_cond - current_attr_cond
         batch_attr_idx = torch.full((B,), local_idx, device=device, dtype=torch.long)
         guided_delta = direction_bank(flow_delta, attr_delta,
-                                      attr_idx=batch_attr_idx, latent=current_latent,
-                                      id_cond=id_cond)
+                                      attr_idx=batch_attr_idx, latent=current_latent)
 
         if control_encoder is not None:
             skip = control_encoder(attr_delta, batch_attr_idx, is_rm=(src > 0.5))
@@ -1146,8 +1114,7 @@ def edit_multi_attribute(prior, conditioner, G, id_criterion,
         attr_delta = new_attr_cond - attr_cond
         batch_attr_idx = torch.full((B,), local_idx, device=device, dtype=torch.long)
         guided_delta = direction_bank(flow_delta, attr_delta,
-                                      attr_idx=batch_attr_idx, latent=latent,
-                                      id_cond=id_cond)
+                                      attr_idx=batch_attr_idx, latent=latent)
         combined_delta = combined_delta + guided_delta
         if control_encoder is not None:
             skip = control_encoder(attr_delta, batch_attr_idx, is_rm=(src > 0.5))
@@ -1292,7 +1259,6 @@ def evaluate(args):
             B = img.size(0)
 
             _, id_cond, attr_cond = conditioner.make_condition(img, latent, id_criterion)
-            id_cond = apply_id_cond_mode(id_cond, args.id_cond_mode)
 
             # Source reconstruction (this is what edits are compared against)
             src_face = G([latent], input_is_latent=True,
@@ -1523,21 +1489,9 @@ def evaluate(args):
               'compare edit metrics against it, not against 1.0/0.0.')
 
     # ── Save JSON ──────────────────────────────────────────────────────────
-    all_results['config'].update({
-        'id_cond_mode': args.id_cond_mode,
-        'override_residual_scale': args.override_residual_scale,
-        'instance_mag_gamma': getattr(args, 'instance_mag_gamma', 0.0),
-    })
-    _tag = ''
-    if args.override_residual_scale is not None:
-        _tag += f'_rs{args.override_residual_scale:g}'
-    if args.id_cond_mode != 'correct':
-        _tag += f'_id{args.id_cond_mode}'
-    if args.output_tag:
-        _tag += f'_{args.output_tag}'
     out_path = os.path.join(
         args.checkpoint_dir,
-        f'eval_v2_step{args.step}_n{args.num_samples}{_tag}.json',
+        f'eval_v2_step{args.step}_n{args.num_samples}.json',
     )
     with open(out_path, 'w') as f:
         json.dump(all_results, f, indent=2)
@@ -1744,19 +1698,6 @@ if __name__ == '__main__':
                              'this codebase, but that boundary was shown to cut into real '
                              'aging signal too. Try 10-14 to target only the very last, most '
                              'texture/color-dominated layers.')
-    parser.add_argument('--instance_mag_gamma', type=float, default=0.0,
-                        help='Instance-adaptive magnitude scale (auto-loaded from config.json).')
-    parser.add_argument('--instance_mag_use_id', action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument('--instance_mag_wsummary', default='mean',
-                        choices=['mean', 'group', 'mean_group'])
-    parser.add_argument('--instance_mag_hidden', type=int, default=128)
-    parser.add_argument('--id_cond_mode', default='correct', choices=['correct', 'shuffle', 'zero'],
-                        help='Identity-condition mechanism check: shuffle = use another face\'s '
-                             'identity condition (roll within batch, needs --batch >= 2), '
-                             'zero = all-zero identity condition. Diagnostic only.')
-    parser.add_argument('--output_tag', default='',
-                        help='Extra suffix for the result JSON name, so ablations of the same '
-                             'checkpoint do not overwrite each other.')
     parser.add_argument('--success_margin', type=float, default=0.0,
                         help='Strict success requires the edited score to cross 0.5 by this '
                              'margin. 0.0 = just cross the decision boundary.')
