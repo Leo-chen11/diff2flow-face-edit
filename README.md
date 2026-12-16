@@ -410,6 +410,7 @@ CELEBAMASK="<CelebAMask-HQ 資料夾>" PARTITION="<list_eval_partition.txt>" noh
 
 | 文件 | 內容 |
 |---|---|
+| `docs/architecture_explained.md` | **講解稿**：給第一次聽的人，由淺入深說明整個模型，附可能被問到的問題與三分鐘講稿 |
 | `docs/final_model_architecture.html` | 互動架構圖，每區附設計用意與消融證據 |
 | `docs/improvement_round2.md` | 第二輪改進：recon、消融結果、最終配方 |
 | `docs/improvement_roadmap.md` | 毛病、解方與亮點規劃 |
