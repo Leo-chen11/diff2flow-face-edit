@@ -69,6 +69,7 @@ _RUN_CONFIG_KEYS = [
     'lag_gate_hidden_dim', 'lag_gate_init_bias', 'id_cond_dim', 'id_cond_scale',
     'attr_backbone', 'conditioner_backbone', 'clip_model', 'fused_hidden_dim',
     'direction_residual_scale', 'direction_bank_path',
+    'instance_mag_gamma', 'instance_mag_use_id', 'instance_mag_wsummary', 'instance_mag_hidden',
 ]
 
 
@@ -91,7 +92,9 @@ class SDFlow(object):
                  direction_residual_scale=0.05, direction_freeze=True,
                  ckpt_step=None,
                  guided_delta_max_norm=None,
-                 use_run_config=True) -> None:
+                 use_run_config=True,
+                 instance_mag_gamma=0.0, instance_mag_use_id=True,
+                 instance_mag_wsummary='mean', instance_mag_hidden=128) -> None:
         # When the run saved a config.json (train_sdflow.py writes one), treat
         # it as the source of truth for model structure: the constructor
         # defaults here historically disagreed with training defaults
@@ -143,6 +146,10 @@ class SDFlow(object):
                                                    direction_residual_scale)
                 if direction_bank_path is None:
                     direction_bank_path = cfg.get('direction_bank_path', None)
+                instance_mag_gamma = cfg.get('instance_mag_gamma', instance_mag_gamma)
+                instance_mag_use_id = cfg.get('instance_mag_use_id', instance_mag_use_id)
+                instance_mag_wsummary = cfg.get('instance_mag_wsummary', instance_mag_wsummary)
+                instance_mag_hidden = cfg.get('instance_mag_hidden', instance_mag_hidden)
                 print(f'[RunConfig] editor aligned to {cfg_path}')
             else:
                 print('[WARN] editor: no config.json found near ckpt_dir; using '
@@ -237,6 +244,10 @@ class SDFlow(object):
                 residual_scale=direction_residual_scale,
                 freeze_directions=direction_freeze,
                 guided_delta_max_norm=self.guided_delta_max_norm,
+                instance_mag_gamma=instance_mag_gamma,
+                instance_mag_id_dim=id_cond_dim if instance_mag_use_id else 0,
+                instance_mag_wsummary=instance_mag_wsummary,
+                instance_mag_hidden=instance_mag_hidden,
             ).to(self.device)
             filename = _find_latest_ckpt_optional(ckpt_dir, 'direction_bank', ckpt_step)
             if filename is not None:
@@ -317,7 +328,8 @@ class SDFlow(object):
             new_styles = inputs + lm * flow_delta
         elif self.direction_bank is not None:
             attr_delta = new_attr_cond - attr_cond
-            guided_delta = self.direction_bank(flow_delta, attr_delta, attr_idx=attr_idx, latent=inputs)
+            guided_delta = self.direction_bank(flow_delta, attr_delta, attr_idx=attr_idx, latent=inputs,
+                                               id_cond=id_cond)
             new_styles = inputs + guided_delta
         else:
             new_styles = inputs + flow_delta

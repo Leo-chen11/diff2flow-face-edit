@@ -500,7 +500,8 @@ def generate_test_image(flow_model:torch.nn.Module,
             attr_idx = torch.full((batchsize,), i, device=origin_latent.device, dtype=torch.long)
             flow_delta = new_latents_raw - source_latent
             attr_delta = new_attr_cond - test_attr_cond
-            guided_delta = direction_bank(flow_delta, attr_delta, attr_idx=attr_idx, latent=source_latent)
+            guided_delta = direction_bank(flow_delta, attr_delta, attr_idx=attr_idx, latent=source_latent,
+                                          id_cond=test_id_cond)
             new_latents = source_latent + guided_delta
         else:
             new_latents = new_latents_raw
@@ -1194,8 +1195,46 @@ if __name__ == '__main__':
                              'remove the safety net it exists to provide.')
     parser.add_argument('--id_hinge_threshold', type=float, default=0.8,
                         help='Identity cosine-similarity floor for --id_loss_hinge.')
+    # ── Reproducibility ─────────────────────────────────────────────────────
+    parser.add_argument('--seed', type=int, default=0,
+                        help='Global seed (torch/numpy/random) and the score-balanced '
+                             'sampler seed. Default 0 reproduces the previous hardcoded '
+                             'behaviour; use different values for multi-seed runs.')
+    # ── Instance-adaptive magnitude (Direction Bank) ────────────────────────
+    parser.add_argument('--instance_mag_gamma', type=float, default=0.0,
+                        help='Enable per-sample layer-wise magnitude modulation in the '
+                             'Direction Bank: M_i = M_base * (1 + gamma*tanh(h([w, id]))). '
+                             '0 disables (identical to the old model). Start with 0.25.')
+    parser.add_argument('--instance_mag_use_id', action=argparse.BooleanOptionalAction, default=True,
+                        help='Feed the (detached) identity condition into the modulation '
+                             'branch in addition to the W+ summary.')
+    parser.add_argument('--instance_mag_wsummary', default='mean',
+                        choices=['mean', 'group', 'mean_group'],
+                        help="W+ summary fed to the modulation branch: 'mean' = mean over "
+                             "18 layers; 'group' = coarse(0-3)/middle(4-7)/fine(8-17) means "
+                             "concatenated; 'mean_group' = both.")
+    parser.add_argument('--instance_mag_hidden', type=int, default=128)
+    parser.add_argument('--instance_mag_lr_mult', type=float, default=1.0,
+                        help='LR multiplier for the modulation branch.')
+    parser.add_argument('--instance_mag_only', action='store_true',
+                        help='Stage B: freeze EVERYTHING except the instance-magnitude '
+                             'branch (flow, conditioner, bank nets, meta-params, control '
+                             'encoder). Use with --resume_dir on a trained baseline.')
     args = parser.parse_args()
-    torch.manual_seed(0)
+    if args.instance_mag_only and args.instance_mag_gamma <= 0:
+        parser.error('--instance_mag_only needs --instance_mag_gamma > 0')
+    if args.instance_mag_only and not (args.resume_dir and args.resume_direction_bank):
+        # Without both, Stage B would freeze a freshly initialised flow / bank
+        # (magnitude_net, gate_net, residual_scale) instead of the baseline's.
+        parser.error('--instance_mag_only needs --resume_dir <baseline run> and '
+                     '--resume_direction_bank so the frozen modules are the trained ones')
+    if args.instance_mag_gamma > 0 and not args.direction_bank_path:
+        parser.error('--instance_mag_gamma needs --direction_bank_path')
+    import random as _random
+    import numpy as _np
+    _random.seed(args.seed)
+    _np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
 
     os.environ['WANDB_MODE'] = args.wandb_mode
 
@@ -1263,7 +1302,7 @@ if __name__ == '__main__':
             steps_per_epoch=len(train_dataset) // args.batch,
             low_threshold=args.score_balance_low,
             high_threshold=args.score_balance_high,
-            seed=0,
+            seed=args.seed,
         )
         train_loader = data.DataLoader(train_dataset,
                                        batch_sampler=train_sampler,
@@ -1386,6 +1425,10 @@ if __name__ == '__main__':
             use_attr_lora=args.use_attr_lora,
             attr_lora_rank=args.attr_lora_rank,
             signed_magnitude_input=args.signed_magnitude_input,
+            instance_mag_gamma=args.instance_mag_gamma,
+            instance_mag_id_dim=args.id_cond_dim if args.instance_mag_use_id else 0,
+            instance_mag_wsummary=args.instance_mag_wsummary,
+            instance_mag_hidden=args.instance_mag_hidden,
         ).cuda()
         if args.freeze_direction_bank_nets:
             for p in direction_bank.parameters():
@@ -1436,6 +1479,31 @@ if __name__ == '__main__':
         low_lr_params.append(direction_bank.residual_scale_raw)
     low_lr_ids = {id(p) for p in low_lr_params}
 
+    instance_mag_params = (
+        list(direction_bank.instance_mag_net.parameters())
+        if direction_bank is not None and direction_bank.instance_mag_net is not None else []
+    )
+    instance_mag_ids = {id(p) for p in instance_mag_params}
+    if args.instance_mag_only:
+        # Stage B: only the new branch learns. Everything else keeps its
+        # checkpoint values; requires_grad=False also skips their backward.
+        for p in trainable_params + low_lr_params:
+            if id(p) not in instance_mag_ids:
+                p.requires_grad_(False)
+        for p in instance_mag_params:
+            p.requires_grad_(True)
+        trainable_params = list(instance_mag_params)
+        low_lr_params, low_lr_ids = [], set()
+        print(f'** Stage B (--instance_mag_only): training only the instance-magnitude '
+              f'branch ({sum(p.numel() for p in instance_mag_params)} params)')
+    elif instance_mag_params:
+        # --freeze_direction_bank_nets would have frozen the new branch too;
+        # it is new, so it always trains unless explicitly in Stage B.
+        for p in instance_mag_params:
+            p.requires_grad_(True)
+        _tp_ids = {id(p) for p in trainable_params}
+        trainable_params += [p for p in instance_mag_params if id(p) not in _tp_ids]
+
     # control_encoder gets its own group so --controlnet_lr_mult can move the
     # branch independently of the W+ path it runs alongside.
     control_params = list(control_encoder.parameters()) if control_encoder is not None else []
@@ -1443,11 +1511,17 @@ if __name__ == '__main__':
 
     param_groups = [
         {'params': [p for p in trainable_params
-                    if id(p) not in low_lr_ids and id(p) not in control_ids],
+                    if id(p) not in low_lr_ids and id(p) not in control_ids
+                    and id(p) not in instance_mag_ids],
          'lr': args.lr},
         {'params': low_lr_params, 'lr': args.lr * args.meta_lr_mult, 'weight_decay': 0.0},
     ]
-    if control_params:
+    if instance_mag_params:
+        param_groups.append({'params': instance_mag_params,
+                             'lr': args.lr * args.instance_mag_lr_mult})
+        print(f'** instance-magnitude branch lr = {args.lr * args.instance_mag_lr_mult:g}')
+    param_groups = [g for g in param_groups if len(g['params']) > 0]
+    if control_params and not args.instance_mag_only:
         param_groups.append({'params': control_params,
                              'lr': args.lr * args.controlnet_lr_mult})
         print(f'** control_encoder lr = {args.lr * args.controlnet_lr_mult:g} '
@@ -1722,7 +1796,8 @@ if __name__ == '__main__':
             elif direction_bank is not None:
                 attr_delta = new_attr_cond - attr_cond.detach()
                 direction_bank_applied = True
-                guided_delta = direction_bank(flow_delta, attr_delta, attr_idx=mid_idx, latent=latent)
+                guided_delta = direction_bank(flow_delta, attr_delta, attr_idx=mid_idx, latent=latent,
+                                              id_cond=id_cond.detach())
             else:
                 guided_delta = flow_delta
 
@@ -2271,6 +2346,7 @@ if __name__ == '__main__':
                 'dir_bank_active_delta_max_norm': dir_logs.get('dir_bank_active_delta_max_norm', _zero.detach().clone()),
                 'dir_bank_global_delta_max_norm': dir_logs.get('dir_bank_global_delta_max_norm', _zero.detach().clone()),
                 'dir_gate_entropy': dir_logs.get('dir_gate_entropy', _zero.detach().clone()),
+                **{k: v for k, v in dir_logs.items() if k.startswith('dir_inst_scale_')},
                 'loss_diffusion_dds': diffusion_loss,
                 'loss_age_diffusion_dds': age_diffusion_loss,
                 'loss_clip_prompt':   clip_semantic_loss,

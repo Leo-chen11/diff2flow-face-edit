@@ -3,6 +3,15 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
+# W+ layer groups used to summarise the source latent for the instance-adaptive
+# magnitude branch (StyleGAN2 coarse / middle / fine).
+_WSUMMARY_GROUPS = {
+    "mean": [(0, 18)],
+    "group": [(0, 4), (4, 8), (8, 18)],
+    "mean_group": [(0, 18), (0, 4), (4, 8), (8, 18)],
+}
+
+
 def _inverse_softplus(x):
     x = x.clamp(min=1e-6)
     return torch.log(torch.expm1(x))
@@ -38,6 +47,10 @@ class AttributeDirectionBank(nn.Module):
         use_attr_lora=False,
         attr_lora_rank=4,
         signed_magnitude_input=False,
+        instance_mag_gamma=0.0,
+        instance_mag_id_dim=0,
+        instance_mag_wsummary="mean",
+        instance_mag_hidden=128,
     ):
         super().__init__()
         self.num_attrs = int(num_attrs)
@@ -150,6 +163,42 @@ class AttributeDirectionBank(nn.Module):
             self.attr_lora_B = nn.Parameter(torch.zeros(self.num_attrs, self.num_layers, rank))
             print(f"[DirectionBank] per-attribute LoRA adapter enabled (rank={rank})")
 
+        # Instance-adaptive magnitude (off when instance_mag_gamma == 0).
+        # magnitude_net only sees attr_delta, so every face gets the same
+        # layer-wise magnitude profile for a given attribute transition; gate_net
+        # personalises WHICH direction, not HOW FAR per layer. This branch
+        # rescales the magnitudes per sample:
+        #     M_i = M_base * (1 + gamma * tanh(h([w_summary_i, id_i])))
+        # The last layer is zero-initialised, so S_i == 1 exactly at init and the
+        # module reproduces a checkpoint trained without it. gamma bounds the
+        # rescale to [1-gamma, 1+gamma] so the branch cannot zero out an edit
+        # (gamma < 1) to buy identity score.
+        self.instance_mag_gamma = float(instance_mag_gamma)
+        self.instance_mag_id_dim = int(instance_mag_id_dim)
+        self.instance_mag_wsummary = str(instance_mag_wsummary)
+        if self.instance_mag_wsummary not in _WSUMMARY_GROUPS:
+            raise ValueError(
+                f"instance_mag_wsummary must be one of {sorted(_WSUMMARY_GROUPS)}, "
+                f"got {self.instance_mag_wsummary!r}"
+            )
+        if self.instance_mag_gamma > 0:
+            in_dim = (self.latent_dim * len(_WSUMMARY_GROUPS[self.instance_mag_wsummary])
+                      + self.instance_mag_id_dim)
+            self.instance_mag_net = nn.Sequential(
+                nn.Linear(in_dim, int(instance_mag_hidden)),
+                nn.SiLU(),
+                nn.Linear(int(instance_mag_hidden), self.num_attrs * self.num_layers),
+            )
+            with torch.no_grad():
+                self.instance_mag_net[-1].weight.zero_()
+                self.instance_mag_net[-1].bias.zero_()
+            print(f"[DirectionBank] instance-adaptive magnitude enabled "
+                  f"(gamma={self.instance_mag_gamma}, wsummary={self.instance_mag_wsummary}, "
+                  f"id_dim={self.instance_mag_id_dim})")
+        else:
+            self.instance_mag_net = None
+        self._last_instance_scale = None   # (B, num_attrs, 18), for diagnostics
+
         # gate_net: learns per-sample mixture weights over K directions (only when K>1)
         if self.num_k > 1:
             self.gate_net = nn.Sequential(
@@ -244,7 +293,26 @@ class AttributeDirectionBank(nn.Module):
             return F.softmax(logits.view(B, self.num_attrs, self.num_k), dim=-1)
         return self.direction_units.new_ones(B, self.num_attrs, self.num_k) / self.num_k
 
-    def forward(self, flow_delta, attr_delta, attr_idx=None, latent=None):
+    def instance_scale(self, latent, id_cond=None):
+        """(B, num_attrs, 18) per-sample magnitude multiplier S_i, or None when
+        the branch is disabled."""
+        if self.instance_mag_net is None:
+            return None
+        if latent is None:
+            raise ValueError("instance-adaptive magnitude needs the source latent")
+        feats = [latent[:, a:b].mean(dim=1) for a, b in _WSUMMARY_GROUPS[self.instance_mag_wsummary]]
+        if self.instance_mag_id_dim > 0:
+            if id_cond is None:
+                raise ValueError(
+                    "instance-adaptive magnitude was built with id_dim="
+                    f"{self.instance_mag_id_dim} but forward() got no id_cond"
+                )
+            feats.append(id_cond.to(dtype=latent.dtype))
+        h = self.instance_mag_net(torch.cat(feats, dim=1))
+        h = h.view(latent.size(0), self.num_attrs, self.num_layers)
+        return 1.0 + self.instance_mag_gamma * torch.tanh(h)
+
+    def forward(self, flow_delta, attr_delta, attr_idx=None, latent=None, id_cond=None):
         B = flow_delta.size(0)
         device = flow_delta.device
         dtype = flow_delta.dtype
@@ -272,6 +340,14 @@ class AttributeDirectionBank(nn.Module):
             )
 
         magnitudes = F.softplus(mag_logits)
+
+        inst_scale = self.instance_scale(
+            latent.to(device=device, dtype=dtype) if latent is not None else None,
+            id_cond.to(device=device) if id_cond is not None else None,
+        )
+        self._last_instance_scale = inst_scale
+        if inst_scale is not None:
+            magnitudes = magnitudes * inst_scale
 
         if attr_idx is not None:
             mask = torch.zeros(B, self.num_attrs, device=device, dtype=dtype)
@@ -378,6 +454,20 @@ class AttributeDirectionBank(nn.Module):
                 "dir_bank_active_delta_max_norm": active_delta_max_norm.detach(),
                 "dir_bank_global_delta_max_norm": active_global_delta_max_norm.detach(),
             }
+            if inst_scale is not None:
+                if attr_idx is not None:
+                    _ai = attr_idx.view(-1).long()
+                    s_act = inst_scale[torch.arange(B, device=device), _ai]   # (B, 18)
+                else:
+                    s_act = inst_scale
+                logs["dir_inst_scale_mean"] = s_act.mean().detach()
+                logs["dir_inst_scale_std"] = s_act.std().detach()
+                logs["dir_inst_scale_min"] = s_act.min().detach()
+                logs["dir_inst_scale_max"] = s_act.max().detach()
+                # Across-face spread: std over the batch, averaged over layers.
+                # ~0 means every face gets the same rescale (no personalisation).
+                logs["dir_inst_scale_sample_std"] = s_act.std(dim=0).mean().detach() if B > 1 \
+                    else torch.zeros([], device=device, dtype=dtype)
             if self.num_k > 1:
                 entropy = -(alpha * (alpha + 1e-8).log()).sum(dim=-1).mean()
                 logs["dir_gate_entropy"] = entropy.detach()
