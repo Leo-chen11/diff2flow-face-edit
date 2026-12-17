@@ -26,6 +26,11 @@
 #             (--transport_target attr, 0.01 / 0.01): the part an edit comes from, with the base part
 #             (the density model) left free -- against ot, the same terms on the whole field (only via ARMS)
 #   ot_attr_hi  the same at 0.1 / 0.1                                       (only via ARMS)
+#   nopres    --preserve_attr_weight 0: the attribute-preservation loss (the other 4 attributes, read by
+#             the teachers on y vs on the reconstruction) is gone; the target loss stays
+#   noid      --id_loss_weight 0: no identity loss at all (idcont only swaps the hinge for 1 - cos)
+#   randsample  --attribute_sampling random: each step's attribute drawn at random instead of the
+#             round-robin; this also turns off the score-balanced sampler (it needs cycle)
 #   noprior   --bank_prior_weight 0: the bank still hands the edit over to the flow (the output
 #             anneal), but the cosine-hinge prior that pulls the flow's edit toward the bank's
 #             directions is gone -- separates the two halves of the annealed linear teacher
@@ -139,6 +144,9 @@ arm_sets() {   # the --set key=value pairs of an arm
         oneteach) echo "extra_teacher_weights=none teacher_combine=mean" ;;
         idcont)   echo "id_loss_hinge=false" ;;
         noprior)  echo "bank_prior_weight=0" ;;
+        nopres)   echo "preserve_attr_weight=0" ;;
+        noid)     echo "id_loss_weight=0" ;;
+        randsample) echo "attribute_sampling=random" ;;
         nodds_noclip)  echo "use_diffusion_guidance=false use_clip_prompt_loss=false" ;;
         nodds_noloc)   echo "use_diffusion_guidance=false local_region_loss_weight=0 local_region_head=false" ;;
         nodds_noprior) echo "use_diffusion_guidance=false bank_prior_weight=0" ;;
