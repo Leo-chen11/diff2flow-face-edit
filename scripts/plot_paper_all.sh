@@ -81,6 +81,17 @@ do_set() {   # <label> <curve folder> [extra method_table args]
             echo "| $n | $f | -- |" >> "$chk"
         fi
     done
+    # main: h-Edit and FlowEdit exist on 100 faces per attribute only (slow image-space editors); they are
+    # drawn beside the 500-face methods, labelled with their face count
+    if [ "$label" = main ]; then
+        for m in "h-Edit (100 faces)=$CAP/hedit_off500.csv" "FlowEdit (100 faces)=$CAP/flowedit_off500.csv"; do
+            if [ -f "${m#*=}" ]; then
+                full+=(--run "$m"); echo "| ${m%%=*} | ${m#*=} | yes |" >> "$chk"
+            else
+                echo "| ${m%%=*} | ${m#*=} | -- |" >> "$chk"
+            fi
+        done
+    fi
     ours=$dir/ours_nocr_off500.csv
     if [ -f "$ours" ]; then
         src=$(ours_source "$ours")
@@ -129,7 +140,7 @@ do_set() {   # <label> <curve folder> [extra method_table args]
     echo "   ladder/ tables/  -> $o"
 }
 
-do_set main "$MAIN"
+do_set main "$MAIN" --allow_mixed
 # cap100: h-Edit / Ours have no .json and the image-space editors record other face counts in it, so
 # method_table cannot prove "same faces" from the metadata; they ARE the same 100 per attribute (n column)
 do_set cap100 "$CAP" --allow_mixed
