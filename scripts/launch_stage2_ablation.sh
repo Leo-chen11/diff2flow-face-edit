@@ -102,6 +102,9 @@
 #                        a control scored the same way
 #   FACE_SETS="..."      the face sets the curves are scored on (default "direction consensus": both; the
 #                        consensus CSV ends in _consensus)
+#   WAIT_TAG=<tag>       start only once the queue logs/stage2_ablation_<tag> (its training and curves) and any
+#                        other train_sdflow / editing_curves process on this machine have ended (checked every
+#                        WAIT_POLL seconds, default 300); run the launcher itself under nohup ... & then
 #   DRY_RUN=1            print the commands only
 set -uo pipefail
 
@@ -204,7 +207,20 @@ for i in "${!ARMS[@]}"; do
     QUEUE[$gpu]+="CUDA_VISIBLE_DEVICES=$gpu $train > $LOG/${lname}_train.log 2>&1 && (export CUDA_VISIBLE_DEVICES=$gpu; $curves) > $LOG/${lname}_curves.log 2>&1 && echo 'done $lname' >> $LOG/status.txt || echo '!! $lname failed, see $LOG/${lname}_*.log' >> $LOG/status.txt; "
 done
 
-[ "${DRY_RUN:-0}" = 1 ] && { echo "(DRY_RUN: nothing launched)"; exit 0; }
+busy() {   # the queue named by WAIT_TAG, or any training / curve scoring, still running
+    pgrep -f "logs/stage2_ablation_$WAIT_TAG" > /dev/null || pgrep -f "train_sdflow" > /dev/null \
+        || pgrep -f "scripts.editing_curves" > /dev/null
+}
+if [ "${DRY_RUN:-0}" = 1 ]; then
+    [ -n "${WAIT_TAG:-}" ] && echo "(would first wait for logs/stage2_ablation_$WAIT_TAG and any training / curves to end;" \
+        "running now: $(busy && echo yes || echo no))"
+    echo "(DRY_RUN: nothing launched)"; exit 0
+fi
+if [ -n "${WAIT_TAG:-}" ]; then
+    echo "$(date '+%F %T') waiting for logs/stage2_ablation_$WAIT_TAG and any training / curves to end" | tee -a "$LOG/status.txt"
+    while busy; do sleep "${WAIT_POLL:-300}"; done
+    echo "$(date '+%F %T') nothing running: starting" | tee -a "$LOG/status.txt"
+fi
 for gpu in "${!QUEUE[@]}"; do
     nohup bash -c "${QUEUE[$gpu]} echo 'GPU $gpu queue done' >> $LOG/status.txt" > /dev/null 2>&1 &
 done
