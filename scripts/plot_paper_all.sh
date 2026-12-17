@@ -125,7 +125,7 @@ do_set() {   # <label> <curve folder> [extra method_table args]
     done
     for j in r50 r18; do
         for pool in all common; do
-            python -m scripts.accuracy_ladder "${full[@]}" --judge $j --pool $pool --targets $TARGETS \
+            python -m scripts.accuracy_ladder "${full[@]}" --judge $j --pool $pool --targets $TARGETS --compact \
                 --out_dir "$o/ladder" > /dev/null 2>> "$o/ladder/errors.log" || echo "!! ladder $j $pool failed"
         done
         for a in "${ATTRS[@]}"; do
