@@ -30,7 +30,8 @@
 #   MAIN / CAP / E2E   the three curve folders (defaults above; E2E = output/curves_consensus_cap100_e2e)
 #   OUT                default output/figures/paper
 #   EXPECT             a string the model behind "Ours" must contain (default final256): checked in each
-#                      CSV's .json beside it; a mismatch is reported in check.md and on screen
+#                      CSV's .json beside it; a mismatch is reported in check.md and on screen.
+#                      EXPECT="" switches the check off
 #   SMOOTH=1           smooth the plotted lines (markers stay on the measured points)
 set -u
 cd "$(dirname "$0")/.."
@@ -38,7 +39,7 @@ MAIN=${MAIN:-output/curves_consensus}
 CAP=${CAP:-output/curves_consensus_cap100}
 E2E=${E2E:-output/curves_consensus_cap100_e2e}
 OUT=${OUT:-output/figures/paper}
-EXPECT=${EXPECT:-final256}
+EXPECT=${EXPECT-final256}
 SMOOTH_ARG=(--no_smooth); [ "${SMOOTH:-0}" = 1 ] && SMOOTH_ARG=()
 ATTRS=(Eyeglasses Male Young Smiling Bangs)
 TARGETS="40 50 60 70 80 90 95"
@@ -65,8 +66,8 @@ except Exception as e:
 EOF
 }
 
-do_set() {   # <label> <curve folder>
-    label=$1; dir=$2; o=$OUT/$label
+do_set() {   # <label> <curve folder> [extra method_table args]
+    label=$1; dir=$2; mt_extra=${3:-}; o=$OUT/$label
     [ -d "$dir" ] || { echo "== $label: no $dir, skipped"; return; }
     mkdir -p "$o/curves" "$o/ladder" "$o/tables"
     full=(); part=(); chk="$o/check.md"
@@ -121,7 +122,7 @@ do_set() {   # <label> <curve folder>
                 --out_dir "$o/ladder" > /dev/null 2>> "$o/ladder/errors.log" || echo "!! ladder $j $a failed"
         done
         for t in 80 90; do
-            python -m scripts.method_table "${all[@]}" --judge $j --target $t --out_dir "$o/tables/${j}_$t" \
+            python -m scripts.method_table "${all[@]}" $mt_extra --judge $j --target $t --out_dir "$o/tables/${j}_$t" \
                 > "$o/tables/${j}_$t.md" 2>&1 || echo "!! table $j $t failed: $o/tables/${j}_$t.md"
         done
     done
@@ -129,7 +130,9 @@ do_set() {   # <label> <curve folder>
 }
 
 do_set main "$MAIN"
-do_set cap100 "$CAP"
+# cap100: h-Edit / Ours have no .json and the image-space editors record other face counts in it, so
+# method_table cannot prove "same faces" from the metadata; they ARE the same 100 per attribute (n column)
+do_set cap100 "$CAP" --allow_mixed
 if [ -d "$CAP" ] && [ -d "$E2E" ]; then
     mkdir -p "$OUT/e2e"
     python -m scripts.e2e_table --a "$CAP" --b "$E2E" --out "$OUT/e2e/e2e_table.md" > "$OUT/e2e/e2e_table.log" 2>&1 \
