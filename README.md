@@ -418,6 +418,7 @@ CELEBAMASK="<CelebAMask-HQ 資料夾>" PARTITION="<list_eval_partition.txt>" noh
 | `docs/lag_dof_sdflow_method.md` | dof / LAG 速度場的設計（較早期，含最終沒採用的閘門） |
 | `docs/bank_modes_and_consensus.md` | 方向庫各模式與共識指標的技術說明（原 readme） |
 | `docs/id_gradient_projection.md` | 推論時的身分梯度投影（`--id_project_gamma`）：做法與實驗步驟 |
+| `docs/pending_experiments.md` | 暫停中的實驗（seed 2、final256fix、ot_attr 與 nohandoff）與待辦：指令、判讀方式、自適應交棒的定案設計 |
 | `docs/related_work_2021_2026.md` | 相關研究整理 |
 | `docs/*_baseline.md` | 各比較方法怎麼跑 |
 | `docs/attdiff_gan_reproduction.md` | AttDiff-GAN 重現的設定、假設與結果 |
