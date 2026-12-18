@@ -77,10 +77,20 @@ cd ~/d2f && B=output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long_a
 
 **上限：** 只能提早的版本，每個屬性的時程都落在 final256（線性 20k）和 nohandoff（立刻）之間，所以只有在「nohandoff 贏過 final256」的屬性上才可能有好處。
 
-## 其他待辦（不用重訓或還沒排）
+## 4. 被取消的排隊 launch（2026-12-18）
 
-- **免費的 checkpoint 檢查：** final256 每 5,000 步存檔。用 `--bank_mode prior`（只用 flow）評估 55k / 60k / 65k / 70k / 130k，開發集臉（`--sample_offset 0 --num_samples 200 --scales 1.0`），看各屬性在交棒期間學得一不一樣快。
-- **身分梯度投影**（已實作，`docs/id_gradient_projection.md`）：先量時間（50 張、γ = 0 與 0.5 各一次），再跑 γ = 0.5 的 Ours 曲線。
+`launch_stage2_ablation.sh`，基底是 final256 run，用 `WAIT_TAG` 在等 final256fix 的評分結束。它要跑的 ARMS / TAG 存在環境變數裡，取消前沒有記下來（最近新增的 arm 有 `nopres`、`noid`、`randsample`，很可能是這些）。要恢復時，先決定要跑哪些 arm，用 final256 run 當基底重新啟動。
+
+## 目前執行中：不重訓的檢查（`scripts/queue_inference_checks.sh`）
+
+在 cchen 上依序跑，會先等所有訓練和評分結束：
+1. handoff：final256 的 55k / 60k / 65k / 70k / 130k，只用 flow（`--bank_mode prior`），開發集臉 200 張、強度 1.0
+2. replace：final256 在 130k 用 `--bank_mode replace`
+3. idp：身分梯度投影，先量 50 張臉的時間，再跑 γ = 0.5 的完整曲線
+
+結果在 `output/inference_checks/`。
+
+
+
 - **main 的 Ours 是否為 final256：** `curves_consensus/ours_nocr_off500.csv` 的 json 寫的是 `from50k_long`。用 ArcFace 階梯核對（final256 應為 0.936 / 0.920 / 0.904 / 0.887 / 0.868 / 0.843 / 0.826）。
 - **LPIPS / FID / CLIP 對照表**（`comparison_table.py`）：目前跑的是原本的 Ours；ID-Style 的權重要放在 `output/baselines/idstyle_learnable/`。
-- **推論時切換 `--bank_mode replace`：** 檢查「正交殘差」（方向庫 + 殘差）在推論時是否勝過純 flow。
