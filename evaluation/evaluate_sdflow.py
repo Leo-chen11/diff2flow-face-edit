@@ -649,6 +649,8 @@ def load_models(args):
     set_preserve_boundaries(getattr(args, 'preserve_boundaries', None),
                             getattr(args, 'preserve_strength', 1.0),
                             getattr(args, 'preserve_min_auc', 0.8))
+    set_id_project(getattr(args, 'id_project_gamma', 0.0), getattr(args, 'id_project_steps', 1),
+                   getattr(args, 'id_project_chunk', 4), getattr(args, 'id_project_one_sided', True))
     if _EDIT_TARGET_MODE != 'mirror':
         print(f'[EditTarget] {_EDIT_TARGET_MODE}: edits aim at the training targets '
               f'(0.2/0.8, Eyeglasses 0.1/0.9) -- not comparable with mirror-mode numbers.')
@@ -1142,6 +1144,66 @@ def project_preserve(delta, edited_globals):
     return flat.view_as(delta)
 
 
+_ID_PROJECT = None          # --id_project_gamma; set in load_models()
+
+
+def set_id_project(gamma=0.0, steps=1, chunk=4, one_sided=True):
+    """Configure id_project(); gamma <= 0 (default) = off."""
+    global _ID_PROJECT
+    if not gamma or float(gamma) <= 0:
+        _ID_PROJECT = None
+        return
+    _ID_PROJECT = {'gamma': float(gamma), 'steps': max(1, int(steps)), 'chunk': max(1, int(chunk)),
+                   'one_sided': bool(one_sided)}
+    print(f'[IDProject] identity-gradient projection on every W+ edit: gamma {float(gamma):g}, '
+          f'{_ID_PROJECT["steps"]} step(s), '
+          f'{"only the part that raises the identity loss" if one_sided else "both signs"} '
+          f'(training facenet, never the ArcFace evaluator)')
+
+
+def id_project(G, id_net, latent, new_latents):
+    """--id_project_gamma: take out of each W+ edit the part that lowers identity.
+
+    delta = new - latent; g = grad of the training identity loss
+    1 - cos(facenet(G(w)), facenet(G(latent))) at the EDITED point w = latent + delta
+    (at the source itself the loss is at its minimum and g = 0, so the gradient
+    must be taken where the edit lands); then
+        delta <- delta - gamma * c * g,   c = <delta, g> / |g|^2
+    per sample over the flattened W+. one_sided keeps only c > 0: the component of
+    the edit that pushes the identity loss up; a component that lowers it is left.
+    steps > 1 repeats it from the new point. The network is the TRAINING facenet
+    (common/id_loss.IDLoss, id_criterion), never the ArcFace the evaluation scores
+    with. The edit gets shorter, so compare methods at matched accuracy. Off (the
+    latents unchanged) unless set_id_project() was given gamma > 0."""
+    cfg = _ID_PROJECT
+    if cfg is None or id_net is None or new_latents.shape != latent.shape:
+        return new_latents
+    out = []
+    for s0 in range(0, latent.size(0), cfg['chunk']):
+        w0 = latent[s0:s0 + cfg['chunk']].detach()
+        w = new_latents[s0:s0 + cfg['chunk']].detach()
+        n = w0.size(0)
+        with torch.no_grad():
+            ref = G([w0], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+            ref = F.normalize(id_net.extract_features(F.interpolate(ref, size=(256, 256), mode='area')), dim=1)
+        for _ in range(cfg['steps']):
+            with torch.enable_grad():
+                wg = w.clone().requires_grad_(True)
+                face = G([wg], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+                emb = F.normalize(id_net.extract_features(F.interpolate(face, size=(256, 256), mode='area')),
+                                  dim=1)
+                loss = (1.0 - (emb * ref).sum(dim=1)).sum()
+                g, = torch.autograd.grad(loss, wg)
+            delta = (w - w0).reshape(n, -1)
+            gf = g.detach().reshape(n, -1).to(delta.dtype)
+            c = (delta * gf).sum(dim=1) / (gf.pow(2).sum(dim=1) + 1e-12)
+            if cfg['one_sided']:
+                c = c.clamp(min=0)
+            w = (w0.reshape(n, -1) + delta - cfg['gamma'] * c.unsqueeze(1) * gf).view_as(w0)
+        out.append(w.detach())
+    return torch.cat(out, dim=0)
+
+
 def load_learned_scales(checkpoint_dir, step, attribute_index, min_scale=0.3, max_scale=1.5):
     """Each attribute's training edit strength at `step`: the centre of
     train_sdflow.LearnableAttributeScales, exp(attr_log_scales) clamped to
@@ -1360,6 +1422,7 @@ def edit_single_attribute(prior, conditioner, G, id_criterion,
         new_latents = latent + cap_delta_norm(new_latents_raw - latent, _FINAL_DELTA_MAX_NORM)
     else:
         new_latents = new_latents_raw      # --bypass_glasses_direction_bank (eval-only)
+    new_latents = id_project(G, id_criterion, latent, new_latents)   # --id_project_gamma (off by default)
 
     edited_face = G([new_latents], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
 
@@ -2805,6 +2868,19 @@ def build_parser():
                         help='With --preserve_boundaries: share of the protected component removed (0-1).')
     parser.add_argument('--preserve_min_auc', type=float, default=0.8,
                         help='With --preserve_boundaries: boundaries with a lower held-out AUC are not used.')
+    parser.add_argument('--id_project_gamma', type=float, default=0.0,
+                        help='Identity-gradient projection (id_project): remove gamma x the component of each '
+                             'W+ edit along the gradient of the TRAINING facenet identity loss, taken at the edited '
+                             'point (0 = off, 1 = the whole component). Our model and, in '
+                             'scripts/editing_curves.py, every latent-space baseline (not SDFlow, DeltaEdit or '
+                             'image editors). Edits get shorter: compare at matched accuracy.')
+    parser.add_argument('--id_project_steps', type=int, default=1,
+                        help='With --id_project_gamma: projections in a row, the gradient retaken each time.')
+    parser.add_argument('--id_project_chunk', type=int, default=4,
+                        help='With --id_project_gamma: faces per backward pass through G at 1024 px (memory).')
+    parser.add_argument('--id_project_one_sided', action=argparse.BooleanOptionalAction, default=True,
+                        help='With --id_project_gamma: remove only a component that RAISES the identity loss '
+                             '(default); --no-id_project_one_sided removes it whatever its sign.')
     return parser
 
 

@@ -124,7 +124,7 @@ import evaluation.evaluate_sdflow as E
 from common.attr_tables import bank_num_k
 from evaluation.evaluate_sdflow import (
     ATTR_NAMES, _latest_step, apply_ode_args, apply_run_config, build_optional_judges,
-    build_parser, consistent_source, edit_single_attribute, load_models, resize_for_judge,
+    build_parser, consistent_source, edit_single_attribute, id_project, load_models, resize_for_judge,
 )
 from models.arcface import ArcFaceJudge
 from models.dataset import SDFlowDataset
@@ -695,32 +695,32 @@ def main():
                     elif ada is not None:
                         from models.adatrans import adatrans_edit
                         new_lat = adatrans_edit(ada[g], latent, d, sc)
-                        face = G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+                        face = G([id_project(G, id_criterion, latent, new_lat)], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
                     elif de is not None:
                         face = de.edit(G, latent, de_feat, g, d, sc)
                     elif ids is not None:
                         from models.idstyle import idstyle_edit
                         new_lat = idstyle_edit(ids, latent, ids_attrs.index(g), d, sc)
-                        face = G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+                        face = G([id_project(G, id_criterion, latent, new_lat)], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
                     elif pg is not None:
                         from models.plugen import plugen_edit
                         new_lat = plugen_edit(pg, latent, pg_attrs.index(g), d, sc, pg_labels, args.plugen_mode)
-                        face = G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+                        face = G([id_project(G, id_criterion, latent, new_lat)], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
                     elif gc is not None:
                         from models.gradctrl import gradctrl_edit
                         new_lat = gradctrl_edit(latent=latent, direction=d, steps=sc, **gc[g])
-                        face = G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+                        face = G([id_project(G, id_criterion, latent, new_lat)], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
                     elif lt_nets:
                         new_lat = lt_nets[g].edit(latent, d * sc)
-                        face = G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+                        face = G([id_project(G, id_criterion, latent, new_lat)], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
                     elif sflow is not None:
                         _sfc = sf_cond if args.consistent_reading is None else consistent_source(
                             sf_cond, sflow_attrs.index(g), d, args.consistent_reading)
                         new_lat = styleflow_edit(sflow, latent, _sfc, sflow_attrs.index(g), d, sc, attr=g)
-                        face = G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+                        face = G([id_project(G, id_criterion, latent, new_lat)], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
                     elif lin is not None:
                         new_lat = latent + (d * sc).view(-1, 1, 1) * lin[g].to(latent)
-                        face = G([new_lat], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+                        face = G([id_project(G, id_criterion, latent, new_lat)], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
                     else:
                         face = edit_single_attribute(
                             prior, conditioner, G, id_criterion, img, latent, attr_cond, id_cond,
@@ -884,7 +884,10 @@ def main():
                               'plugen_mode': args.plugen_mode if args.method == 'plugen' else None,
                               'images_dir': args.images_dir if args.method == 'images' else None,
                               'id_reference': args.id_reference,
-                              'max_faces_per_attr': args.max_faces_per_attr},
+                              'max_faces_per_attr': args.max_faces_per_attr,
+                              'id_project': ({'gamma': args.id_project_gamma, 'steps': args.id_project_steps,
+                                              'one_sided': args.id_project_one_sided}
+                                             if args.id_project_gamma > 0 else None)},
                    'rows': rows}, f, indent=2)
     print(f'saved {path}\nplot: python evaluation/plot_strength_curves.py --run NAME={path} '
           f'[--run OTHER=...] --attributes All --output_dir ./output/curves')

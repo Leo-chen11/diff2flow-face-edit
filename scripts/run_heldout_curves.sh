@@ -26,6 +26,8 @@
 #            R50 AND the CelebA r18 read clearly and the same way: the request does not depend on which
 #            judge makes it; the protocol for any table with the reading rule in it)
 #   OUT      default output/curves (FACE_SET=consensus: output/curves_consensus)
+#   EXTRA_ARGS  more scripts/editing_curves.py options for EVERY method and coverage round, e.g.
+#            EXTRA_ARGS="--id_project_gamma 0.5" (give such curves their own OUT)
 # CSVs: $OUT/<method>_off500.csv, logs beside them. After each method, up to ROUNDS (default 3)
 # coverage rounds add strengths until its curve spans R50 40-95% (scripts/ladder_check.py); a CSV that
 # already exists is not re-run, only topped up. At the end: $OUT/coverage_check.md (PASS / FAIL per
@@ -62,7 +64,7 @@ run() {   # <csv name> <smallest valid strength> <editing_curves args...>
         echo "-- $name: $out exists (only topped up below)"
     else
         echo "== $name  $(date '+%F %T')"
-        python -u -m scripts.editing_curves --checkpoint_dir "$RUN" --step "$STEP" $J $H --out_csv "$out" "$@" \
+        python -u -m scripts.editing_curves --checkpoint_dir "$RUN" --step "$STEP" $J $H --out_csv "$out" "$@" ${EXTRA_ARGS:-} \
             > "$log" 2>&1 || { echo "!! $name failed, see $log"; return; }
     fi
     # make the curve span R50 40-95%: smaller strengths where its weakest already edits past 40%,
@@ -73,7 +75,7 @@ run() {   # <csv name> <smallest valid strength> <editing_curves args...>
         [ -z "$extra" ] && break
         echo "   $name coverage round $r: adding strengths $extra  $(date '+%T')"
         tmp=$OUT/${name}_extra_off500.csv
-        python -u -m scripts.editing_curves --checkpoint_dir "$RUN" --step "$STEP" $J $H "$@" \
+        python -u -m scripts.editing_curves --checkpoint_dir "$RUN" --step "$STEP" $J $H "$@" ${EXTRA_ARGS:-} \
             --scales $extra --out_csv "$tmp" >> "$log" 2>&1 || { echo "!! $name extra strengths failed, see $log"; break; }
         python -m scripts.ladder_check merge "$out" "$tmp" --out "$out" && rm -f "$tmp" "${tmp%.csv}.json"
     done
