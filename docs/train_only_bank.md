@@ -58,6 +58,6 @@ python -m scripts.train_b0 --dry_run
 CUDA_VISIBLE_DEVICES=0 python -u -m scripts.train_b0 --eval_dev
 ```
 
-同一個 final256fix 配方跑兩段，第一段從頭到 50k，第二段只接 B0 自己的 50k，重設 optimizer 再跑 80k。兩段各自套用參考設定的學習率排程，保留 DOF、身分條件、教師及其他損失。原始階段一設定已遺失，這是新基準。將來的有庫對照也要用相同兩段設定、種子與取樣方式從頭確認。舊版成績只能作探索比較。
+同一個 final256fix 配方跑兩段，第一段從頭到 50k，第二段只接 B0 自己的 50k，重設 optimizer 再跑 50k，總共 100k。兩段各自套用參考設定的學習率排程，保留 DOF、身分條件、教師及其他損失。原始階段一設定已遺失，這是新基準。將來的有庫對照也要用相同兩段設定、種子與取樣方式從頭確認。舊版成績只能作探索比較。
 
-兩段輸出分別是 output/SDFlow/b0_no_bank_final256fix_stage1 和 output/SDFlow/b0_no_bank_final256fix。重名時停止，避免覆蓋。--name 可另指定名稱。--smoke 可用獨立目錄短跑 2+2 步驗證交接。--eval_dev 在完整訓練後只評估 B0，使用前 200 張開發臉與 consensus 過濾，輸出第二段下的 b0_dev200.csv。完成訓練不依賴方向庫，勿用需要方向庫權重的 phase1_5 來評估 B0。
+兩段輸出分別是 output/SDFlow/b0_no_bank_final256fix_stage1 和 output/SDFlow/b0_no_bank_final256fix。重名時停止，避免覆蓋。--name 可另指定名稱。--smoke 可用獨立目錄短跑 2+2 步驗證交接。--eval_dev 只評估 B0 的 100k checkpoint，使用前 200 張開發臉與 consensus 過濾，輸出第二段下的 b0_dev200.csv。完成訓練不依賴方向庫，勿用需要方向庫權重的 phase1_5 來評估 B0。

@@ -34,7 +34,9 @@ class TestNoBank(unittest.TestCase):
         self.assertIsNone(first[1]['resume_step'])
         self.assertEqual(second[1]['resume_dir'], str(first[0]))
         self.assertEqual(second[1]['resume_step'], 50000)
-        self.assertEqual(first[1]['max_steps'] + second[1]['max_steps'], 130000)
+        self.assertEqual(b0.end_step(first[1]), 50000)
+        self.assertEqual(second[1]['max_steps'], 50000)
+        self.assertEqual(b0.end_step(second[1]), 100000)
 
     def test_bank_checkpoint_rejected(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(b0, 'ROOT', Path(tmp)):

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = 'multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long_abl_custom_s1_final256fix'
 
 
-def plan(cfg, name, first=50000, second=80000):
+def plan(cfg, name, first=50000, second=50000):
     if not name or name in ('.', '..') or Path(name).name != name:
         raise ValueError('Use a new run name without directory components')
     parser = load_train_parser()
@@ -48,6 +48,10 @@ def plan(cfg, name, first=50000, second=80000):
     return stages
 
 
+def end_step(args):
+    return (args['resume_step'] or 0) + args['max_steps']
+
+
 def check_output(dest, args):
     actual = json.loads((dest / 'config.json').read_text())
     for k in ('direction_bank_path', 'resume_direction_bank', 'bank_prior_weight',
@@ -55,7 +59,7 @@ def check_output(dest, args):
               'max_steps', 'seed', 'velocity_field'):
         if actual[k] != args[k]:
             raise ValueError(f'{dest}: unexpected trainer config for {k}')
-    step = (args['resume_step'] or 0) + args['max_steps']
+    step = end_step(args)
     saved = dest/'save_models'
     if any(saved.glob('direction_bank-*')):
         raise ValueError(f'{dest}: unexpected bank checkpoint')
@@ -82,7 +86,7 @@ def main():
     cfg = json.loads(ref.read_text())
     stages = plan(cfg, opts.name+'_smoke', 2, 2) if opts.smoke else plan(cfg, opts.name)
     for dest, args, cmd in stages:
-        print(f"B0  {args['resume_step'] or 0} -> {(args['resume_step'] or 0)+args['max_steps']}  "
+        print(f"B0  {args['resume_step'] or 0} -> {end_step(args)}  "
               f"bank={args['direction_bank_path']} prior={args['bank_prior_weight']} "
               f"seed={args['seed']} schedule={args['lr_schedule']}  {dest}", flush=True)
         print(shlex.join(cmd), flush=True)
@@ -99,7 +103,7 @@ def main():
         check_output(dest, args)
     if opts.eval_dev and not opts.smoke:
         subprocess.run([sys.executable, '-u', '-m', 'scripts.editing_curves',
-                        '--checkpoint_dir', str(dest), '--step', '130000',
+                        '--checkpoint_dir', str(dest), '--step', str(end_step(args)),
                         '--independent_attr_weights', './data/r50_celebahq_eval.pth',
                         '--independent_attr_backbone', 'r50', '--method', 'model',
                         '--face_set', 'consensus', '--sample_offset', '0', '--num_samples', '200',
