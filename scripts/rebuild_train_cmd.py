@@ -27,7 +27,8 @@ TRAIN_SCRIPT = os.path.join(PROJECT_ROOT, 'training', 'train_sdflow.py')
 def load_train_parser(path=TRAIN_SCRIPT):
     """Execute only the argparse statements of train_sdflow's __main__ block
     (everything before `args = parser.parse_args()`)."""
-    tree = ast.parse(open(path).read())
+    with open(path, encoding='utf-8') as source:
+        tree = ast.parse(source.read())
     main = next(n for n in tree.body
                 if isinstance(n, ast.If) and '__main__' in ast.dump(n.test))
     stmts = []
