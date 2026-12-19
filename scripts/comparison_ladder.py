@@ -2,8 +2,11 @@
 accuracies (e.g. R50 40 50 60 70 80 90 95%), from one or more of its output folders.
 
 comparison_table.py writes one comparison_acc<target>.csv per --target_acc into its --out_dir, so
-targets run at different times (e.g. 60 80 95 first, 40 50 70 90 later) sit in different folders;
-give all of them here. A target found in two folders is taken from the last one given.
+targets run at different times (e.g. 60 80 95 first, 40 50 70 90 later), or methods added later on the
+same faces (e.g. one more baseline run on its own), sit in different folders; give all of them here.
+They are merged per target and method: a method found at the same target in two folders is taken from
+the last one given. Merge only runs on the same faces (same --face_set, --sample_offset,
+--num_samples, --max_faces_per_attr): the folders' settings are printed and a mismatch is reported.
 
 The default row is the mean over attributes, exactly as comparison_table.py's "Mean" table: a method
 missing any attribute at a target (its curve does not reach it there, or it has no such attribute,
@@ -39,7 +42,7 @@ def load_metrics():
 
 def read_folders(folders):
     """{target: {method: {attribute: {metric: value}}}}, the method order, the attributes."""
-    data, methods, attrs = {}, [], None
+    data, methods, attrs, faces = {}, [], None, {}
     for d in folders:
         files = sorted(glob.glob(os.path.join(d, 'comparison_acc*.csv')))
         if not files:
@@ -50,14 +53,18 @@ def read_folders(folders):
             print(f'{d}: model {c.get("checkpoint_dir")} @ {c.get("step")}, {c.get("num_faces")} faces, '
                   f'face set {c.get("face_set")}, targets {c.get("target_acc")}')
             attrs = attrs or c.get('attributes')
+            faces[d] = (c.get('face_set'), c.get('sample_offset'), c.get('num_faces'), c.get('max_faces_per_attr'))
         for f in files:
             t = float(re.search(r'comparison_acc([0-9.]+)\.csv$', f).group(1))
-            data[t] = {}
+            data.setdefault(t, {})
             for row in csv.DictReader(open(f)):
                 m, a = row['method'], row['attribute']
                 if m not in methods:
                     methods.append(m)
                 data[t].setdefault(m, {})[a] = {k: v for k, v in row.items()}
+    if len(set(faces.values())) > 1:
+        print('!! the folders were not scored on the same faces (face set, offset, faces, cap): '
+              + '; '.join(f'{d}: {v}' for d, v in faces.items()))
     return data, methods, attrs
 
 
