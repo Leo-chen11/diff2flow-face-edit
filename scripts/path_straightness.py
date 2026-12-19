@@ -39,7 +39,7 @@ from evaluation.evaluate_sdflow import ATTR_NAMES, apply_run_config, build_parse
 from models.dataset import SDFlowDataset
 from models.flows.cnf import CNF
 from models.flows.flow import configure_inference, flow_nfe
-from models.flows.odefunc import LAGDOFODEnet
+from common.dof_diagnostics import decode_metrics
 
 
 def solve_path(flow, x, cond, reverse, grid):
@@ -67,23 +67,6 @@ def straightness(tr):
     return seg / end.clamp(min=1e-12)
 
 
-def attr_share(flow, tr, cond):
-    """(B,) mean over the path of ||v_attr|| / ||v|| for a decomposed field (None otherwise)."""
-    blocks = [m for m in flow.modules() if isinstance(m, CNF)]
-    diffeq = blocks[0].odefunc.diffeq
-    if not isinstance(diffeq, LAGDOFODEnet):
-        return None
-    ratios = []
-    G = tr.size(0)
-    for k in range(G):
-        t = torch.full((tr.size(1), 1), float(k) / (G - 1) * float(blocks[0].T), device=tr.device)
-        with torch.no_grad():
-            v = diffeq(torch.cat([t, cond], 1), tr[k])
-            va = diffeq._last_v_edit
-        ratios.append(va.flatten(1).norm(dim=-1) / v.flatten(1).norm(dim=-1).clamp(min=1e-12))
-    return torch.stack(ratios).mean(0)
-
-
 def main():
     p = build_parser()
     p.add_argument('--scale', type=float, default=1.0, help='edit strength (the curves\' units)')
@@ -93,9 +76,12 @@ def main():
     p.add_argument('--solvers', nargs='+', default=['euler', 'midpoint', 'rk4'])
     p.add_argument('--out_dir', default=None, help='default <checkpoint_dir>/path_straightness_s<step>')
     args = apply_run_config(p.parse_args())
+    if args.grid < 3:
+        p.error('--grid must be at least 3 to return a trajectory')
     out_dir = args.out_dir or os.path.join(args.checkpoint_dir, f'path_straightness_s{args.step}')
     os.makedirs(out_dir, exist_ok=True)
 
+    args.direction_bank_path = None
     prior, conditioner, G, id_criterion, _, _, _ = load_models(args)
     prior.eval()
     tf = T.Compose([T.ToTensor(), T.Resize((args.img_size, args.img_size)), T.Normalize(mean=0.5, std=0.5)])
@@ -103,6 +89,8 @@ def main():
                        preds_file=args.preds_file, train=False, transform=tf)
     if args.sample_offset:
         ds = data.Subset(ds, range(args.sample_offset, len(ds)))
+    ds = data.Subset(ds, range(min(len(ds), args.num_samples)))
+    decode_blocks = [m for m in reversed(list(prior.chain)) if isinstance(m, CNF)]
     loader = data.DataLoader(ds, shuffle=False, batch_size=args.batch, num_workers=2)
     attrs = list(args.attribute_index)
 
@@ -131,9 +119,10 @@ def main():
                 name = ATTR_NAMES.get(g, str(g))
                 acc[(name, 'straight_encode')] += torch.stack([straightness(t) for t in enc]).mean(0).tolist()
                 acc[(name, 'straight_decode')] += torch.stack([straightness(t) for t in dec]).mean(0).tolist()
-                sh = attr_share(prior, dec[0], tgt_c)
-                if sh is not None:
-                    acc[(name, 'attr_share_decode')] += sh.tolist()
+                per_block = [decode_metrics(m.odefunc.diffeq, tr, src_c, tgt_c, m.T)
+                             for m, tr in zip(decode_blocks, dec)]
+                for metric in per_block[0]:
+                    acc[(name, metric)] += torch.stack([r[metric] for r in per_block]).mean(0).tolist()
                 acc[(name, 'nfe_ref')] += [ne + nd] * latent.size(0)
                 for solver in args.solvers:
                     for K in args.steps:

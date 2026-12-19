@@ -501,9 +501,16 @@ def main():
                         '0-255 levels.')
     p.add_argument('--out_csv', default=None,
                    help='Default <checkpoint_dir>/curves_<method>_s<step>.csv (a .json beside it).')
+    from common.dof_diagnostics import PROBES, install_probe, probe_identity
+    p.add_argument('--dof_probe', choices=PROBES, help='Flow-only intervention, bypasses the bank.')
     p.set_defaults(eval_resize='area')
     args = p.parse_args()
     args = apply_run_config(args)
+    if args.dof_probe:
+        if args.method != 'model' or args.velocity_field != 'dof' or not args.out_csv:
+            p.error('--dof_probe requires --method model, a dof checkpoint and a separate --out_csv')
+        args.fast_edit = True
+        args.direction_bank_path = None  # keep the same flow-only path for all probes
     E._RESIZE_MODE = args.eval_resize
     if args.step is None:
         args.step = _latest_step(args.checkpoint_dir)
@@ -511,6 +518,8 @@ def main():
         raise SystemExit('--independent_attr_weights is required (R50 judge).')
 
     prior, conditioner, G, id_criterion, _, _, direction_bank = load_models(args)
+    if args.dof_probe:
+        install_probe(prior.eval(), args.dof_probe)
     _, indep_id, _, indep_teacher, _, celeb_judge = build_optional_judges(args, args.attribute_index, id_criterion)
     if args.face_set == 'consensus' and celeb_judge is None:
         raise SystemExit('--face_set consensus needs the CelebA r18 judge (--celeba_attr_judge_weights)')
@@ -586,6 +595,10 @@ def main():
     # --sample_offset (evaluate_sdflow.py's flag, same test order): skip the development faces.
     # boundary_directions above reads ds itself, so only the loader is offset.
     eval_ds = data.Subset(ds, range(args.sample_offset, len(ds))) if args.sample_offset else ds
+    if args.dof_probe:
+        eval_ds = data.Subset(eval_ds, range(min(len(eval_ds), args.num_samples)))
+        if args.dof_probe == 'shuffle_id' and (args.batch < 2 or len(eval_ds) % args.batch == 1):
+            p.error('shuffle_id requires batches of at least two faces, including the final batch')
     print(f'Test set: {len(eval_ds)} faces (offset {args.sample_offset})')
     loader = data.DataLoader(eval_ds, shuffle=False, batch_size=args.batch, num_workers=4)
 
@@ -619,6 +632,8 @@ def main():
                 pg_labels = 2.0 * pred[:, pg_attrs] - 1.0 if args.plugen_others == 'labels' else None
             de_feat = de.image_feature(img) if de is not None else None
             _, id_cond, attr_cond = conditioner.make_condition(img, latent, id_criterion)
+            if args.dof_probe:
+                id_cond = probe_identity(id_cond, args.dof_probe)
             src = G([latent], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
             src_256 = resize_for_judge(src, (256, 256))
             sp = torch.sigmoid(indep_teacher(src_256)[0])[:, :40]
@@ -857,6 +872,7 @@ def main():
         w.writerows(rows)
     with open(os.path.splitext(path)[0] + '.json', 'w') as f:
         json.dump({'config': {'checkpoint_dir': args.checkpoint_dir, 'step': args.step, 'method': args.method,
+                              'dof_probe': args.dof_probe, 'batch': args.batch,
                               'ema_weights': bool(getattr(args, 'ema_weights', False)),
                               'scales': args.scales, 'num_samples': seen, 'sample_offset': args.sample_offset,
                               'preserve_set': args.preserve_set,

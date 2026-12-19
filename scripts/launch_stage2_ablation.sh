@@ -148,6 +148,7 @@ arm_sets() {   # the --set key=value pairs of an arm
         idcont)   echo "id_loss_hinge=false" ;;
         noprior)  echo "bank_prior_weight=0" ;;
         nopres)   echo "preserve_attr_weight=0" ;;
+        noidcond) echo "id_cond_scale=0" ;;
         noid)     echo "id_loss_weight=0" ;;
         randsample) echo "attribute_sampling=random" ;;
         nodds_noclip)  echo "use_diffusion_guidance=false use_clip_prompt_loss=false" ;;

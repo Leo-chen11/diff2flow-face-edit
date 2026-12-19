@@ -200,6 +200,8 @@ cd ~/d2f && git pull origin claude/sdflow-cleanup-x46eez
 
 **新實驗請先閱讀[訓練集方向庫建置與續訓規則](docs/train_only_bank.md)。** 下方 final256 是舊版重現配方。新實驗需使用只從 split=0 建立的方向庫與全新第一階段權重。
 
+實驗指南包括[方向庫可靠度量測與加權](docs/bank_reliability.md)和[雙速度場診斷與消融](docs/dof_diagnostics.md)。
+
 訓練分兩個階段，最終模型（final256）只重訓階段 2。
 
 | 階段 | 步數 | 內容 |
