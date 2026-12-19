@@ -31,3 +31,18 @@ python -m scripts.validate_direction_bank --direction_bank_path data/direction_b
 舊權重仍可評估。重現無切分紀錄的舊訓練時，明確加上 `--allow_legacy_bank`，階段二腳本可用 `EXTRA_SETS="allow_legacy_bank=true"`。這些結果僅供開發比較。新庫不接受這個選項繞過切分或續訓檢查。
 
 CPU 測試可用 `OMP_NUM_THREADS=1 python -m unittest discover -s tests -v`。
+
+## Phase 1-4 比較 K=12 方向庫
+
+在專案根目錄使用原評估環境。預設讀取 data/direction_bank_multi.pth 和 data/direction_bank_trainonly_k12.pth。先檢查新庫的訓練切分、兩庫的五屬性順序、K、age_k、方法、分層及去相關設定，再分別跑相同的開發臉。完整執行需要 StyleGAN2、CLIP、BiSeNet、FaceNet 及 data/celeba_attr_resnet18.pth。
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python -m scripts.phase1_4 --num_samples 200 --batch 4
+```
+
+加上 `--geometry_only` 可在 CPU 上只檢查方向。預設只取 split=1 前 200 張，上限 500。輸出在 output/phase1_4 的時間戳子目錄。
+
+- geometry.json 記錄新舊檔案雜湊、開發名單及方向配對。mean_cosine 為每屬性 12 個槽位最佳一對一配對的平均餘弦。representative_cosine 比較 12 個原始位移取平均後的方向。representative_norm_ratio 為新舊平均向量長度比。
+- old.csv 和 new.csv 以開發集索引記錄每張臉的編輯請求及結果。比較使用 G(w) 重建圖，排除照片反演誤差。強度為 0.5、1、1.5、2。每次只施加一個屬性的平均位移，不含 Flow、gate 或學到的幅度。
+- summary.csv 為判讀依據。success 使用來源清楚的 CLIP 判定，眼鏡用 BiSeNet。r18 只取 R18 也清楚且同意來源方向的臉，與單庫終端機 AccCeleb 採樣不同。兩個成功率單位為 0 到 1。identity 是 CASIA FaceNet 餘弦。drift 為其他四個屬性分數平均絕對變化，越低越好。
+- delta 為新減舊，low95 和 high95 為按臉配對抽樣 2000 次的百分位區間，未修正多重比較。n=0 留空。先核對 n 和成功率，再在相近成功率下比較身分和漂移。舊庫只供診斷，分層參數相同仍無法證明差異只來自切分。

@@ -39,6 +39,7 @@ Usage:
 import argparse
 import os
 import sys
+import csv
 from collections import defaultdict
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -139,6 +140,7 @@ def main(args):
     attr_names = [ATTR_NAMES.get(a, f'attr{a}') for a in attribute_index]
 
     metrics = {alpha: defaultdict(list) for alpha in args.alphas}
+    cases = []
     seen = 0
     for img, latent, _pred in tqdm(loader, desc='validating'):
         if seen >= args.num_samples:
@@ -147,7 +149,10 @@ def main(args):
         latent = latent.cuda()
         B = img.size(0)
 
-        src_256 = F.interpolate(img, (256, 256))
+        reference = img
+        if args.recon_reference:
+            reference = G([latent], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
+        src_256 = F.interpolate(reference, (256, 256))
         src_scores = clip_judge.scores(src_256)
         if glasses_parser is not None and 15 in local_idx:
             src_scores[:, local_idx[15]] = glasses_parser.glasses_prob(src_256)
@@ -184,6 +189,16 @@ def main(args):
                         if is_clear(csb):
                             metrics[alpha][f'acc_celeb_{attr_names[a_idx]}'].append(
                                 float(strict_success(csb, ceb, 0.0)))
+                    if args.cases_csv:
+                        others = [j for j in range(len(attribute_index)) if j != a_idx]
+                        drift = (edit_scores[b, others] - src_scores[b, others]).abs().mean().item()
+                        agree = (celeb_judge is not None and is_clear(csb)
+                                 and (csb > .5) == (sb > .5))
+                        cases.append(dict(face=indices[seen+b], attr=a, alpha=alpha,
+                                          request='add' if sb < .5 else 'remove',
+                                          success=int(strict_success(sb, eb, 0.0)),
+                                          r18=int(strict_success(csb, ceb, 0.0)) if agree else '',
+                                          identity=id_cos[b].item(), drift=drift))
                     # Leakage on every OTHER attribute's CLIP score.
                     for other_idx, other_a in enumerate(attribute_index):
                         if other_idx == a_idx:
@@ -193,6 +208,13 @@ def main(args):
 
         seen += B
 
+    if args.cases_csv:
+        if not cases:
+            raise ValueError('No clear source faces')
+        with open(args.cases_csv, 'w', newline='') as out:
+            writer = csv.DictWriter(out, fieldnames=list(cases[0]))
+            writer.writeheader()
+            writer.writerows(cases)
     print(f'\n{seen} samples evaluated (raw direction geometry, no flow, no training)\n')
     for alpha in args.alphas:
         print(f'{"="*70}\nalpha = {alpha}\n{"="*70}')
@@ -227,6 +249,8 @@ if __name__ == '__main__':
     p.add_argument('--alphas', nargs='*', type=float, default=[0.5, 1.0, 1.5])
     p.add_argument('--img_size', type=int, default=512)
 
+    p.add_argument('--cases_csv', help='Per-face scores. R18 only for clear agreeing sources.')
+    p.add_argument('--recon_reference', action='store_true', help='Score against G(w) instead of photos.')
     p.add_argument('--validation_file', help='CSV with a path column, subset of split=1')
     p.add_argument('--index_file', default='./data/ffhq.txt')
     p.add_argument('--image_root', default='data/FFHQ')
