@@ -46,3 +46,5 @@ CUDA_VISIBLE_DEVICES=0 python -m scripts.phase1_4 --num_samples 200 --batch 4
 - old.csv 和 new.csv 以開發集索引記錄每張臉的編輯請求及結果。比較使用 G(w) 重建圖，排除照片反演誤差。強度為 0.5、1、1.5、2。每次只施加一個屬性的平均位移，不含 Flow、gate 或學到的幅度。
 - summary.csv 為判讀依據。success 使用來源清楚的 CLIP 判定，眼鏡用 BiSeNet。r18 只取 R18 也清楚且同意來源方向的臉，與單庫終端機 AccCeleb 採樣不同。兩個成功率單位為 0 到 1。identity 是 CASIA FaceNet 餘弦。drift 為其他四個屬性分數平均絕對變化，越低越好。
 - delta 為新減舊，low95 和 high95 為按臉配對抽樣 2000 次的百分位區間，未修正多重比較。n=0 留空。先核對 n 和成功率，再在相近成功率下比較身分和漂移。舊庫只供診斷，分層參數相同仍無法證明差異只來自切分。
+
+[Phase 1-5 預覽圖逐臉比較](phase1_5.md)
