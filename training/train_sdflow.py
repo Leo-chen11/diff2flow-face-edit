@@ -20,6 +20,7 @@ from tqdm import tqdm
 
 from common.attr_tables import DEFAULT_SOFT_TARGET, SOFT_TARGET_TABLE, bank_num_k
 from common.bank_data import check_training_bank
+from common.bank_reliability import measure_bank
 from common.loggerx import WANDBLoggerX
 from common.id_loss import IDLoss
 from common.ops import load_network
@@ -1726,6 +1727,10 @@ if __name__ == '__main__':
                         help='anneal mode: global step (resume-aware) where the decay starts.')
     parser.add_argument('--bank_anneal_steps', type=int, default=20000,
                         help='anneal mode: number of steps for the linear mix decay.')
+    parser.add_argument('--bank_reliability', action='store_true',
+                        help='Weight the cosine hinge by the frozen teachers and FaceNet on a bank-only render.')
+    parser.add_argument('--bank_prior_factors', default=None,
+                        help='Fixed factors by global attribute for controls, e.g. 15:0.75,39:0.4 (default 1).')
     parser.add_argument('--bank_prior_weight', type=float, default=0.1,
                         help='Weight of the cosine-hinge pull of flow_delta toward the bank '
                              'prediction. prior mode: applied at full weight. anneal mode: '
@@ -2090,6 +2095,14 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.direction_bank_path:
         args.bank_sha256 = check_training_bank(args, resolve_resume_save_dir(args.resume_dir))
+    prior_factors = parse_attr_spec(args.bank_prior_factors)
+    if args.bank_reliability or prior_factors:
+        if not args.direction_bank_path or args.bank_mode not in ('prior', 'anneal') or args.bank_prior_weight <= 0:
+            parser.error('Reliability needs a bank, prior/anneal mode and positive prior weight')
+        if args.bank_reliability and prior_factors:
+            parser.error('Choose either sample reliability or fixed per-attribute factors')
+        if any(i not in args.attribute_index or not (0 <= v <= 1) for i, v in prior_factors.items()):
+            parser.error('Prior factors must be in [0,1] for the selected attribute ids')
     if args.soft_target_override:
         for _chunk in args.soft_target_override.split(','):
             _a, _lo, _hi = _chunk.strip().split(':')
@@ -2953,8 +2966,6 @@ if __name__ == '__main__':
                 bank_prior_weight = args.bank_prior_weight
                 if args.bank_mode == 'anneal':
                     bank_prior_weight *= 1.0 - direction_bank.bank_mix
-                if bank_prior_weight > 0:
-                    loss_bank_prior = direction_bank.prior_loss(flow_delta, margin=args.bank_prior_margin)
 
             final_delta_norm_pre_clip = guided_delta.reshape(guided_delta.shape[0], -1).norm(dim=1).mean().detach()
             guided_delta, final_delta_clip = cap_delta_norm(guided_delta, args.final_delta_max_norm)
@@ -2967,11 +2978,23 @@ if __name__ == '__main__':
             # Computed at most once per step and reused by every consumer
             # (--losses_vs_recon, the face-parser losses).
             src_recon = _early_recon
-            if src_recon is None and (args.losses_vs_recon or face_parser is not None):
+            if src_recon is None and (args.losses_vs_recon or face_parser is not None or args.bank_reliability):
                 with torch.no_grad():
                     src_recon = G([latent], input_is_latent=True,
                                   randomize_noise=False)[0].clamp(-1, 1)
                     src_recon = resize_generated(src_recon, (args.img_size, args.img_size), args.train_resize)
+            bank_metrics = {}
+            if bank_prior_weight > 0:
+                factors = None
+                if args.bank_reliability:
+                    bank_metrics = measure_bank(
+                        G, id_criterion, teachers, latent, src_recon, direction_bank._last_dir_delta,
+                        args.attribute_index, mid_idx, attr_delta[batch_indices, mid_idx], args.train_resize)
+                    factors = bank_metrics['reliability']
+                elif prior_factors:
+                    factors = flow_delta.new_tensor([prior_factors.get(a, 1.) for a in args.attribute_index])[mid_idx]
+                loss_bank_prior = direction_bank.prior_loss(flow_delta, args.bank_prior_margin, factors)
+
             # Reference image for id_loss / directional CLIP / DDS.
             loss_ref_img = src_recon if (args.losses_vs_recon and src_recon is not None) else img
 
@@ -3817,6 +3840,7 @@ if __name__ == '__main__':
                 'dir_bank_flow_bank_cos': dir_logs.get('dir_bank_flow_bank_cos', _zero.detach().clone()),
                 'dir_bank_mix': dir_logs.get('dir_bank_mix', _zero.detach().clone()),
                 'loss_bank_prior': loss_bank_prior.detach(),
+                **{f'bank/{k}': v.mean() for k, v in bank_metrics.items()},
                 'transport_kinetic': transport_kin.detach(),
                 'transport_jacobian': transport_jac.detach(),
                 'nfe_encode': torch.tensor(float(nfe_enc)),

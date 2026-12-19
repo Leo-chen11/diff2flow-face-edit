@@ -404,7 +404,7 @@ class AttributeDirectionBank(nn.Module):
     def set_mix(self, value):
         self.bank_mix = float(min(max(value, 0.0), 1.0))
 
-    def prior_loss(self, flow_delta, margin=0.5):
+    def prior_loss(self, flow_delta, margin=0.5, reliability=None):
         """Hinge on cos(flow_delta, bank prediction) over the flattened W+ delta.
 
         The bank's prediction is detached: it is a dataset-level teacher, so
@@ -421,7 +421,14 @@ class AttributeDirectionBank(nn.Module):
         if not valid.any():
             return flow_delta.new_zeros([])
         cos = F.cosine_similarity(flow_delta.reshape(B, -1), target, dim=1, eps=1e-8)
-        return F.relu(margin - cos[valid]).mean()
+        penalty = F.relu(margin - cos[valid])
+        if reliability is not None:
+            if reliability.shape != (B,):
+                raise ValueError('Expected one reliability weight per sample')
+            # Keep the original denominator: a poor direction should reduce
+            # supervision even when all other examples have low scores too.
+            penalty = penalty * reliability.detach()[valid]
+        return penalty.mean()
 
     def current_residual_scale(self):
         """(num_attrs,) learned residual_scale values, always positive, capped
