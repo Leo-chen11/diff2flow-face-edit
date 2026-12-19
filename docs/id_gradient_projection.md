@@ -57,6 +57,10 @@ python -m scripts.accuracy_ladder --run Ours=output/curves_consensus/ours_nocr_o
 RUN=output/<run> STEP=130000 FACE_SET=consensus OUT=output/curves_consensus_idp0.5 EXTRA_ARGS="--id_project_gamma 0.5" METHODS="adatrans" bash scripts/run_heldout_curves.sh
 ```
 
+## 結果（2026-12-19，final256，consensus held-out）
+
+γ = 0.5 在相同 R50 準確率下，ArcFace 每一點都相同或略低（0.937 / 0.921 / 0.904 / 0.885 / 0.866 / 0.840 / 0.819，final256 為 0.937 / 0.921 / 0.905 / 0.888 / 0.869 / 0.843 / 0.826）；r18 校準也一樣（95%：0.784 vs 0.789）。沒有幫助，預設維持關閉。時間只多 35%（50 張臉 48 秒 → 65 秒）。
+
 ## 判讀
 
 - **有效**：在相同 R50 準確率下 ArcFace 提升，整體超過 0.003（單一屬性超過 0.009），而且 r18 校準也看得到，區域保持也沒有變差。
