@@ -56,12 +56,17 @@ from evaluation.evaluate_sdflow import (
     ATTR_NAMES, CLIPAttributeJudge, CelebAAttrClassifierJudge, GlassesParserJudge,
     IndependentIDJudge, is_clear, strict_success, parse_clip_calibration,
 )
+from common.bank_data import validation_indices, require_split, read_split, manifest
 from models.dataset import SDFlowDataset
 from models.stylegan2.model import Generator
 
 
-def load_bank(path):
+def load_bank(path, index_file):
     bank = torch.load(path, map_location='cpu')
+    if 'fit_split' in bank:
+        require_split(bank, manifest(*read_split(index_file)))
+    else:
+        print('[WARN] Legacy bank: split not verified, use for diagnostic comparisons only.')
     direction_units = bank['direction_units']   # (num_attrs, K, 18, 512), unit vectors
     layer_norms = bank['layer_norms']           # (num_attrs, K, 18)
     attribute_index = [int(a) for a in bank['attribute_index']]
@@ -89,7 +94,7 @@ def load_bank(path):
 @torch.no_grad()
 def main(args):
     device = 'cuda'
-    attribute_index, rep_dirs = load_bank(args.direction_bank_path)
+    attribute_index, rep_dirs = load_bank(args.direction_bank_path, args.index_file)
     print(f'Bank attribute_index: {attribute_index}')
     for i, a in enumerate(attribute_index):
         print(f'  attr {a} ({ATTR_NAMES.get(a, "?")}): representative norm per layer '
@@ -126,6 +131,8 @@ def main(args):
         latents_file=args.latent_file, preds_file=args.preds_file,
         train=False, transform=img_transform,
     )
+    indices = validation_indices(args.index_file, args.validation_file, args.num_samples)
+    dataset = data.Subset(dataset, indices)
     loader = data.DataLoader(dataset, shuffle=False, batch_size=args.batch, num_workers=4)
 
     local_idx = {a: i for i, a in enumerate(attribute_index)}
@@ -220,6 +227,7 @@ if __name__ == '__main__':
     p.add_argument('--alphas', nargs='*', type=float, default=[0.5, 1.0, 1.5])
     p.add_argument('--img_size', type=int, default=512)
 
+    p.add_argument('--validation_file', help='CSV with a path column, subset of split=1')
     p.add_argument('--index_file', default='./data/ffhq.txt')
     p.add_argument('--image_root', default='data/FFHQ')
     p.add_argument('--latent_file', default='./data/ffhq_e4e_latents.pth')

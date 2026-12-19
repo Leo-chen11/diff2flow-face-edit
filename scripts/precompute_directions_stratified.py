@@ -68,62 +68,14 @@ heavier alternative). Off by default (1 = old behavior); --K and --age_k
 
 import argparse
 import os
+import sys
+
 import torch
 import torch.nn.functional as F
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from common.bank_data import add_fit_args, save_bank, training_inputs
 
-# ---------------------------------------------------------------------------
-# Loading helpers
-# ---------------------------------------------------------------------------
-
-def _load_tensor(path, key_candidates):
-    obj = torch.load(path, map_location="cpu")
-    if torch.is_tensor(obj):
-        return obj.float()
-    if isinstance(obj, dict):
-        for key in key_candidates:
-            if key in obj and torch.is_tensor(obj[key]):
-                return obj[key].float()
-        tensors = {k: v for k, v in obj.items() if torch.is_tensor(v)}
-        if len(tensors) == 1:
-            return list(tensors.values())[0].float()
-        raise ValueError(f"Ambiguous dict keys: {list(obj.keys())}")
-    raise ValueError(f"Unexpected type: {type(obj)}")
-
-
-def load_latents(path):
-    t = _load_tensor(path, ["latents", "latent", "w", "w_plus", "wplus", "values"])
-    if t.dim() == 4 and t.shape[1] == 1:
-        t = t.squeeze(1)
-    if t.dim() != 3 or t.shape[1:] != (18, 512):
-        raise ValueError(f"Expected [N,18,512], got {tuple(t.shape)}")
-    return t
-
-
-def load_preds(path):
-    t = _load_tensor(path, ["preds", "values", "predictions", "attrs", "labels"])
-    if t.dim() != 2:
-        raise ValueError(f"Expected [N, num_attrs], got {tuple(t.shape)}")
-    return t
-
-
-def load_paths(path):
-    """Return the 'paths' list saved alongside a tensor, or None if absent.
-
-    Used to catch the case where --preds_file and --continuous_preds_file
-    were built from different or differently-ordered image lists: matching
-    row counts alone would silently pass while actually pairing each row
-    with the wrong image.
-    """
-    obj = torch.load(path, map_location="cpu")
-    if isinstance(obj, dict) and "paths" in obj:
-        return list(obj["paths"])
-    return None
-
-
-# ---------------------------------------------------------------------------
-# Direction computation
-# ---------------------------------------------------------------------------
 
 def extreme_masks(scores, pct=20.0, cross_scores=None, min_conf=0.0):
     """Boolean high/low masks from the top/bottom `pct` percent of a
@@ -442,7 +394,7 @@ def compute_direction_substyle(latents, mask_high, mask_low, min_samples=50,
     results = []
     if n_high_total >= substyle_k * per_cluster_min:
         high_idx = mask_high.nonzero(as_tuple=True)[0]
-        assign = kmeans_latents(latents[high_idx], substyle_k)
+        assign = kmeans_latents(latents[high_idx], substyle_k, seed=torch.initial_seed())
         for c in range(substyle_k):
             sub_high_idx = high_idx[assign == c]
             if sub_high_idx.numel() < per_cluster_min:
@@ -1025,6 +977,7 @@ def sanitize_non_finite_directions(all_dirs, attribute_index, latents, continuou
 
 def main():
     parser = argparse.ArgumentParser(description="Stratified direction bank (LDA/whitened, percentile splits)")
+    add_fit_args(parser)
     parser.add_argument("--latent_file", default="./data/ffhq_e4e_latents.pth")
     parser.add_argument("--preds_file", default="./data/ffhq_e4e_preds.pth",
                         help="Binary 0/1 predictions, used to define strata (gender/glasses groups).")
@@ -1085,7 +1038,7 @@ def main():
                              "as common/id_loss.py) instead of the whole photo. Default on: a "
                              "whole-photo version measured cos~0.03-0.10 against the age "
                              "direction, too diluted by background/hair/clothing to matter.")
-    parser.add_argument("--output", default="./data/direction_bank_k4_stratified.pth")
+    parser.add_argument("--output", default="./data/direction_bank_trainonly.pth")
     parser.add_argument("--min_samples", type=int, default=50,
                         help="Minimum samples per high/low group. NOTE: with --extreme_pct, each "
                              "stratum's usable pool shrinks to roughly 2*extreme_pct%% of its size, "
@@ -1206,32 +1159,7 @@ def main():
                   f"{args.substyle_k} = {new_age_k}")
             age_k = new_age_k
 
-    print("Loading latents ...")
-    latents = load_latents(args.latent_file)
-    print(f"  shape: {tuple(latents.shape)}")
-
-    print("Loading binary predictions (used for stratum grouping) ...")
-    preds = load_preds(args.preds_file)
-    print(f"  shape: {tuple(preds.shape)}")
-
-    print("Loading continuous predictions (used for high/low splits) ...")
-    continuous = load_preds(args.continuous_preds_file)
-    print(f"  shape: {tuple(continuous.shape)}")
-    if continuous.shape[0] != preds.shape[0]:
-        parser.error(
-            f"--preds_file has {preds.shape[0]} rows but --continuous_preds_file has "
-            f"{continuous.shape[0]} rows; they must come from the same image list/order."
-        )
-    preds_paths = load_paths(args.preds_file)
-    continuous_paths = load_paths(args.continuous_preds_file)
-    if preds_paths is not None and continuous_paths is not None and preds_paths != continuous_paths:
-        parser.error(
-            "--preds_file and --continuous_preds_file have matching row counts but different "
-            "'paths' order/content -- they were built from different or differently-ordered image "
-            "lists. Re-run scripts/extract_continuous_attrs.py with the same --img_list used for "
-            "--preds_file, otherwise every row pairs a prediction with the wrong image."
-        )
-
+    latents, preds, continuous, train_paths, available, info = training_inputs(args)
     for attr_name, idx in [("glasses", 15), ("gender", 20), ("young", 39)]:
         uniq = preds[:, idx].unique().tolist()
         cont = continuous[:, idx]
@@ -1241,15 +1169,6 @@ def main():
     cross_by_attr = {}
     if args.require_cross_judge_agree is not None:
         want_attrs = [int(a) for a in args.require_cross_judge_agree]
-        _cross_raw = torch.load(args.continuous_preds_file, map_location="cpu")
-        if not (isinstance(_cross_raw, dict) and "values_cross_clip" in _cross_raw):
-            parser.error(
-                "--require_cross_judge_agree needs --continuous_preds_file built with "
-                "extract_continuous_attr.py --cross_judge clip (missing 'values_cross_clip' key)."
-            )
-        _cross_vals = _cross_raw["values_cross_clip"].float()
-        _cross_attrs = [int(a) for a in _cross_raw["cross_attribute_index"]]
-        available = {a: _cross_vals[:, i] for i, a in enumerate(_cross_attrs)}
         # Only apply agreement-filtering to attributes explicitly requested --
         # NOT every attribute the continuous file happens to have cross scores
         # for. Blanket-applying this to an attribute with a large documented
@@ -1340,14 +1259,8 @@ def main():
 
     if args.decorrelate_age_color:
         print("\n=== Removing color-tone confound from age direction ===")
-        paths_for_color = load_paths(args.preds_file)
-        if paths_for_color is None:
-            parser.error(
-                "--decorrelate_age_color requires --preds_file to have saved 'paths' "
-                "(image filenames matching latents row order)."
-            )
         color_scores = compute_image_color_scores(
-            args.image_root, paths_for_color, resize=args.color_resize,
+            args.image_root, train_paths, resize=args.color_resize,
             face_crop=args.color_face_crop,
         )
         print(f"  color score (R-B): mean={color_scores.mean():.3f} std={color_scores.std():.3f}")
@@ -1541,7 +1454,7 @@ def main():
                 f"mean={cos_per_layer.mean():.4f}  max={cos_per_layer.abs().max():.4f}"
             )
 
-    torch.save(bank, args.output)
+    save_bank(bank, args.output, info, args)
     print(f"\nSaved → {args.output}")
 
     print("\n=== Summary ===")

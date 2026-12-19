@@ -198,6 +198,8 @@ cd ~/d2f && git pull origin claude/sdflow-cleanup-x46eez
 
 ## 7. 訓練
 
+**新實驗請先閱讀[訓練集方向庫建置與續訓規則](docs/train_only_bank.md)。** 下方 final256 是舊版重現配方。新實驗需使用只從 split=0 建立的方向庫與全新第一階段權重。
+
 訓練分兩個階段，最終模型（final256）只重訓階段 2。
 
 | 階段 | 步數 | 內容 |
@@ -223,7 +225,7 @@ python -m scripts.rebuild_train_cmd --config output/SDFlow/<run 名稱>/config.j
 **跑最終模型的另一個種子**（例如種子 2）。`ARMS="custom@2"` 會把 run 名稱變成 `..._custom_s2_final256`；`CUSTOM_SETS` 請以種子 1 那個 run 的 `config.json` 核對過再用：
 
 ```bash
-TAG=final256 ARMS="custom@2" CUSTOM_SETS="conditioner_input=recon target_src_from_recon=true use_diffusion_guidance=false use_clip_prompt_loss=false batch=8 img_size=256" nohup bash scripts/launch_stage2_ablation.sh output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long "0" > final256_s2.log 2>&1 &
+TAG=final256 ARMS="custom@2" CUSTOM_SETS="allow_legacy_bank=true conditioner_input=recon target_src_from_recon=true use_diffusion_guidance=false use_clip_prompt_loss=false batch=8 img_size=256" nohup bash scripts/launch_stage2_ablation.sh output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long "0" > final256_s2.log 2>&1 &
 ```
 
 - 先加 `DRY_RUN=1` 只印出指令，確認無誤再真的跑。

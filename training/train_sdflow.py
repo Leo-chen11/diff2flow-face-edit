@@ -19,6 +19,7 @@ from torchvision.transforms.functional import to_pil_image
 from tqdm import tqdm
 
 from common.attr_tables import DEFAULT_SOFT_TARGET, SOFT_TARGET_TABLE, bank_num_k
+from common.bank_data import check_training_bank
 from common.loggerx import WANDBLoggerX
 from common.id_loss import IDLoss
 from common.ops import load_network
@@ -1581,6 +1582,8 @@ if __name__ == '__main__':
                              'signal without loosening the global/coarse regularization that '
                              'guards structure and identity, and without touching any other '
                              'attribute\'s floor.')
+    parser.add_argument('--allow_legacy_bank', action='store_true',
+                        help='Only for reproducing old runs with no bank split metadata.')
     parser.add_argument('--direction_bank_path', default=None, type=str,
                         help='Path to precomputed Attribute Direction Bank (.pth).')
     # Independent-judge eval evidence: with the old 0.05 init the residual (the
@@ -2085,6 +2088,8 @@ if __name__ == '__main__':
     parser.add_argument('--id_hinge_threshold', type=float, default=0.8,
                         help='Identity cosine-similarity floor for --id_loss_hinge.')
     args = parser.parse_args()
+    if args.direction_bank_path:
+        args.bank_sha256 = check_training_bank(args, resolve_resume_save_dir(args.resume_dir))
     if args.soft_target_override:
         for _chunk in args.soft_target_override.split(','):
             _a, _lo, _hi = _chunk.strip().split(':')
@@ -2446,6 +2451,9 @@ if __name__ == '__main__':
         if direction_bank is not None and args.resume_direction_bank:
             _fresh_units = direction_bank.direction_units.detach().clone()
             load_module_checkpoint(direction_bank, resume_save_dir, 'direction_bank', start_step, strict=False)
+            if args.bank_sha256 and args.direction_freeze and not torch.equal(
+                    direction_bank.direction_units, _fresh_units):
+                raise ValueError('Frozen checkpoint directions differ from verified bank')
             for _a in (args.reset_bank_magnitude or []):
                 _before, _after = direction_bank.reset_magnitude(args.attribute_index.index(_a))
                 print(f'[Resume] attr {_a} direction magnitude reset to the bank prior '
@@ -2488,8 +2496,14 @@ if __name__ == '__main__':
             # the resumed live weights so it isn't stuck at the old init.
             ema_resume_dir = os.path.join(os.path.dirname(resume_save_dir), 'save_models_ema')
             for live_module, ema_module, name in ema_pairs:
+                if name == 'direction_bank' and not args.resume_direction_bank:
+                    ema_module.load_state_dict(live_module.state_dict())
+                    continue
                 try:
                     load_module_checkpoint(ema_module, ema_resume_dir, name, start_step, strict=False)
+                    if (name == 'direction_bank' and args.bank_sha256 and args.direction_freeze
+                            and not torch.equal(ema_module.direction_units, live_module.direction_units)):
+                        raise ValueError('EMA checkpoint directions differ from verified bank')
                 except FileNotFoundError:
                     ema_module.load_state_dict(live_module.state_dict())
                     print(f'[Resume] {name}_ema checkpoint not found; re-synced EMA to resumed live weights.')

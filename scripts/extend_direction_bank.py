@@ -11,8 +11,8 @@ from the bank itself.
 
 Usage:
     python -m scripts.extend_direction_bank \
-        --bank ./data/direction_bank_k4_stratified_v3.pth \
-        --add 31 5 --out ./data/direction_bank_multi.pth
+        --bank ./data/direction_bank_trainonly.pth \
+        --add 31 5 --out ./data/direction_bank_trainonly_multi.pth
 """
 import argparse
 import os
@@ -25,15 +25,17 @@ import torch
 import torch.nn.functional as F
 
 from common.attr_tables import bank_num_k
+from common.bank_data import add_fit_args, require_split, save_bank, training_inputs
 from scripts.precompute_directions_stratified import (
-    compute_generic_directions, intra_attr_orthogonalize_safe, load_latents, load_paths,
-    load_preds, project_out_direction, representative_direction,
+    compute_generic_directions, intra_attr_orthogonalize_safe,
+    project_out_direction, representative_direction,
     sanitize_non_finite_directions,
 )
 
 
 def main():
     p = argparse.ArgumentParser()
+    add_fit_args(p)
     p.add_argument('--bank', required=True, help='Existing bank (.pth).')
     p.add_argument('--add', nargs='+', type=int, required=True, help='CelebA attribute ids to add.')
     p.add_argument('--out', required=True)
@@ -68,12 +70,8 @@ def main():
     print(f'adding {new} with substyle_k={substyle_k} (4 strata x {substyle_k} = '
           f'{4 * substyle_k} directions, fit to K={K})')
 
-    latents = load_latents(args.latent_file)
-    preds = load_preds(args.preds_file)
-    continuous = load_preds(args.continuous_preds_file)
-    pp, cp = load_paths(args.preds_file), load_paths(args.continuous_preds_file)
-    if preds.shape[0] != continuous.shape[0] or (pp is not None and cp is not None and pp != cp):
-        raise SystemExit('--preds_file and --continuous_preds_file rows do not match')
+    latents, preds, continuous, _, _, info = training_inputs(args)
+    require_split(bank, info)
 
     kw = dict(pct=pct, method=method, shrinkage=None, strata_margin=0.0, group_center='mean',
               group_trim_frac=0.1, min_conf=0.0)
@@ -129,7 +127,7 @@ def main():
     out['stratification'] = strat
     out['extended_from'] = os.path.abspath(args.bank)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    torch.save(out, args.out)
+    save_bank(out, args.out, info, args)
     print(f'\nsaved {args.out}: attrs {out["attribute_index"]}, '
           f'direction_units {tuple(out["direction_units"].shape)}')
     assert torch.equal(out['direction_units'][:len(attrs)], du), 'existing rows changed'
