@@ -9,12 +9,26 @@ import torch.nn.functional as F
 
 from models.direction_bank import AttributeDirectionBank
 from scripts.phase1_5 import (fit_basis, preview_args, preview_ids, project, sheet,
-                              variants, COLUMNS, write_summary)
+                              variants, COLUMNS, write_summary, reserve_output)
 
 
 class TestPreview(unittest.TestCase):
     def setUp(self):
         torch.manual_seed(6)
+
+    def test_repeated_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/'SDFlow-main (副本)'/'phase1_5_scale_1.25'
+            self.assertEqual(reserve_output(path), path)
+            existing = path/'cases.csv'
+            existing.write_text('original')
+            for n in (1, 2):
+                out = reserve_output(path)
+                self.assertEqual(out.name, f'phase1_5_scale_1.25_rerun{n}')
+                self.assertTrue(out.is_dir())
+            self.assertEqual(existing.read_text(), 'original')
+            with self.assertRaises(FileExistsError):
+                reserve_output(existing)
 
     def test_preview_order(self):
         scores = torch.randint(0, 2, (34, 40))

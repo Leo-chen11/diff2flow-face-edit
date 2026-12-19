@@ -5,6 +5,7 @@ Run from the repo root. See docs/phase1_5.md. No training or checkpoint writes.
 import argparse
 import csv
 import json
+from itertools import count
 import re
 import sys
 from datetime import datetime
@@ -18,6 +19,19 @@ from common.bank_data import _aligned, read_split, manifest
 
 TARGETS = (15, 20, 39, 31, 5)
 COLUMNS = ('Recon', 'Run', 'Bank', 'Flow', 'Mix 50%', 'Bank - proj', 'Flow - proj')
+
+
+def reserve_output(path):
+    """Reserve a fresh directory, even if concurrent runs request the same path."""
+    for n in count():
+        candidate = path if n == 0 else path.with_name(f'{path.name}_rerun{n}')
+        try:
+            candidate.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            if not candidate.is_dir() or not path.name or path.name == '..':
+                raise
+            continue
+        return candidate
 
 
 def preview_ids(dataset, attrs, count):
@@ -177,7 +191,7 @@ def main():
     p.add_argument('--reference_grid', type=Path)
     p.add_argument('--projection', type=float, default=1.)
     p.add_argument('--continuous_preds_file', default='data/ffhq_e4e_preds_continuous.pth')
-    p.add_argument('--out_dir', type=Path)
+    p.add_argument('--out_dir', type=Path, help='Existing directories are preserved. Reruns append _rerun1, _rerun2, ...')
     args = p.parse_args(preview_args(sys.argv[1:]))
     run = Path(args.checkpoint_dir)
     if run.name == 'save_models':
@@ -205,6 +219,12 @@ def main():
     if not args.face_ids and cfg.get('preview_mode') != 'fixed_balanced':
         p.error('Need --face_ids for a non-fixed preview')
     train, heldout = read_split(args.index_file)
+    requested = args.out_dir or run / ('phase1_5_s%d_' % args.step + datetime.now().strftime('%Y%m%d_%H%M%S'))
+    out = reserve_output(requested)
+    if out != requested:
+        print('Keeping existing results in', requested)
+    args.out_dir = out
+    print('Output:', out, flush=True)
     q = load_basis(args, train).cuda()
     size = args.img_size
     tf = T.Compose([T.ToTensor(), T.Resize((size, size)), T.Normalize(.5, .5)])
@@ -219,9 +239,6 @@ def main():
     prior, cond, G, id_model, _, _, bank = E.load_models(args)
     judge = E.CelebAAttrClassifierJudge(args.celeba_attr_judge_weights, 'cuda')
     cap_norm = E.train_caps(args)['final']
-    out = args.out_dir or run / ('phase1_5_s%d_' % args.step + datetime.now().strftime('%Y%m%d_%H%M%S'))
-    out.mkdir(parents=True, exist_ok=False)
-    print('Output:', out)
     ref = args.reference_grid or run / 'save_images' / f'{args.step}_0_test.png'
     print('Run:', run, 'step:', args.step, 'mode:', bank.bank_mode, 'mix:', bank.bank_mix,
           'preview_scale:', args.preview_scale)

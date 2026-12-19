@@ -13,7 +13,7 @@ CUDA_VISIBLE_DEVICES=0 python -m scripts.phase1_5 --checkpoint_dir "$RUN/save_mo
 python -m scripts.phase1_5 --reference_grid "$RUN/save_images/130000_0_test.png"
 ```
 
-需有 config.json、該步的 prior、conditioner、direction_bank 權重、原方向庫、FFHQ、StyleGAN2、評估模型、data/celeba_attr_resnet18.pth 及 data/ffhq_e4e_preds_continuous.pth。舊 checkpoint 不要替換方向庫。程式只在 run 下新增 phase1_5_s步數_時間目錄。若用 --out_dir 指定目錄，請使用新路徑。
+需有 config.json、該步的 prior、conditioner、direction_bank 權重、原方向庫、FFHQ、StyleGAN2、評估模型、data/celeba_attr_resnet18.pth 及 data/ffhq_e4e_preds_continuous.pth。舊 checkpoint 不要替換方向庫。程式只在 run 下新增 phase1_5_s步數_時間目錄。若指定的 --out_dir 已存在，會依序加上 _rerun1、_rerun2 等後綴建立新目錄。舊資料保留，實際位置以 Output 行為準。
 
 ## 先比對原圖
 
