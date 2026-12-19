@@ -43,7 +43,8 @@ fidelity metrics give for doing nothing.
 Kinds: model (the checkpoint), boundary (InterFaceGAN), linear (the bank's mean direction),
 sdflow (the released checkpoint), lt and styleflow (the baselines retrained by
 scripts/train_baselines.py; --lt_dir / --styleflow_ckpt), adatrans (training/train_adatrans.py or
-the official release; --adatrans_dir), gradctrl (training/train_gradctrl.py; --gradctrl_dir), plugen (training/train_plugen.py; --plugen_dir), deltaedit (the official released model; --deltaedit_dir), idstyle (training/train_idstyle.py; --idstyle_dir), noedit.
+the official release; --adatrans_dir), gradctrl (training/train_gradctrl.py; --gradctrl_dir), plugen (training/train_plugen.py; --plugen_dir), deltaedit (the official released model; --deltaedit_dir), idstyle (training/train_idstyle.py; --idstyle_dir), images (an image-space editor's saved edits,
+NAME:images:CURVES.csv:IMAGES_DIR, e.g. h-Edit / FlowEdit with --max_faces_per_attr 100), noedit.
 
 --sample_offset N skips the first N test faces (the first 500 are the development set); give
 the same value to scripts/editing_curves.py so the strengths are picked on the same faces.
@@ -64,6 +65,7 @@ import torch
 import torch.nn.functional as F
 import torchvision.transforms as T
 from torch.utils import data
+from PIL import Image
 from tqdm import tqdm
 
 import evaluation.evaluate_sdflow as E
@@ -92,7 +94,7 @@ METRICS = [
 ]
 PAPER_COLUMNS = ['acc', 'id', 'ssim', 'lpips', 'fid', 'clip_d']
 PER_FACE = ('acc', 'acc_celeb', 'id', 'ssim', 'lpips', 'pres', 'clip', 'clip_d')
-KINDS = ('model', 'boundary', 'interfacegan', 'linear', 'sdflow', 'lt', 'styleflow', 'adatrans', 'gradctrl', 'plugen', 'deltaedit', 'idstyle', 'noedit')
+KINDS = ('model', 'boundary', 'interfacegan', 'linear', 'sdflow', 'lt', 'styleflow', 'adatrans', 'gradctrl', 'plugen', 'deltaedit', 'idstyle', 'images', 'noedit')
 # the methods that edit FROM a reading of the source (ours: the conditioner, SDFlow: its label estimator,
 # StyleFlow: the r34 labels it is conditioned on) take the reading rule as KIND+cr; the others move along
 # the request whatever the source looks like, so the rule has nothing to act on
@@ -207,6 +209,41 @@ def first_crossing(pts, target):
                 return float(s0)
             return float(s0 + (min(max(target, a0), a1) - a0) / (a1 - a0) * (s1 - s0))
     return None
+
+
+def measured_bracket(csv_path, attr_name, sc):
+    """kind images: an image-space editor exists only at the strengths it ran (its images'
+    s<strength> folders = its curve's rows). [(strength, weight)] with the measured strength(s)
+    around the interpolated operating point `sc`: one with weight 1 when sc is measured, else the
+    two neighbours weighted linearly (the metrics are blended the same way the accuracy curve
+    was interpolated to find sc)."""
+    with open(csv_path, newline='') as f:
+        ss = sorted({float(r['strength']) for r in csv.DictReader(f) if r['attribute'] == attr_name})
+    for s in ss:
+        if abs(s - sc) <= 1e-6:
+            return [(s, 1.0)]
+    for s0, s1 in zip(ss, ss[1:]):
+        if s0 < sc < s1:
+            w = (sc - s0) / (s1 - s0)
+            return [(s0, 1.0 - w), (s1, w)]
+    return []
+
+
+def load_edit_images(images_dir, attr_name, strength, face_ids, keep, base):
+    """The editor's PNGs for the kept faces at one measured strength, in `base` (the source at
+    512 px, so faces not kept are unchanged); (faces, found mask)."""
+    face = base.clone()
+    found = torch.zeros(len(face_ids), dtype=torch.bool)
+    for b in torch.nonzero(keep).flatten().tolist():
+        fp = os.path.join(images_dir, 'edits', attr_name, f's{strength:g}', f'{face_ids[b]}.png')
+        if not os.path.exists(fp):
+            continue
+        im = T.functional.to_tensor(Image.open(fp).convert('RGB')).to(face) * 2 - 1
+        if im.shape[-2:] != face.shape[-2:]:
+            im = resize_for_judge(im[None], tuple(face.shape[-2:]))[0]
+        face[b] = im
+        found[b] = True
+    return face, found
 
 
 # ── table ──────────────────────────────────────────────────────────────────
@@ -334,23 +371,39 @@ def parse_specs(raw):
                 raise SystemExit(f'--method_spec {item!r}: +cr only for {CR_KINDS}')
         if len(parts) < 2 or parts[1] not in KINDS:
             raise SystemExit(f'--method_spec {item!r}: expected NAME:KIND[+cr][:curves.csv] with KIND in {KINDS}')
+        images_dir = None
+        if parts[1] == 'images':
+            if len(parts) < 3 or ':' not in parts[2]:
+                raise SystemExit(f'--method_spec {item!r}: kind images is NAME:images:CURVES.csv:IMAGES_DIR')
+            parts[2], images_dir = parts[2].rsplit(':', 1)
+            if not os.path.isdir(os.path.join(images_dir, 'edits')):
+                raise SystemExit(f'--method_spec {item!r}: no {images_dir}/edits (the editor\'s images)')
         if parts[1] != 'noedit' and (len(parts) < 3 or not os.path.exists(parts[2])):
             raise SystemExit(f'--method_spec {item!r}: needs the existing curves CSV of scripts/editing_curves.py')
-        specs.append({'name': parts[0], 'kind': parts[1], 'cr': cr, 'csv': parts[2] if len(parts) > 2 else None})
+        specs.append({'name': parts[0], 'kind': parts[1], 'cr': cr, 'csv': parts[2] if len(parts) > 2 else None,
+                      'images_dir': images_dir})
     return specs
 
 
 def main(argv=None):
     p = build_parser()
     p.add_argument('--method_spec', action='append', required=True, metavar='NAME:KIND[:CSV]',
-                   help='A method: its name in the table, its kind (model, boundary, interfacegan, linear, sdflow, lt, styleflow, adatrans, gradctrl, plugen, deltaedit, idstyle, noedit) '
+                   help='A method: its name in the table, its kind (model, boundary, interfacegan, linear, sdflow, lt, styleflow, adatrans, gradctrl, plugen, deltaedit, idstyle, images, noedit) '
                         'and the curves CSV from scripts/editing_curves.py whose accuracy-vs-strength '
-                        'curve picks its strength. Repeatable; order = row order.')
+                        'curve picks its strength. Repeatable; order = row order. An image-space editor '
+                        '(h-Edit, FlowEdit: scripts/hedit_run.py / flowedit_run.py) is NAME:images:CURVES.csv:IMAGES_DIR, '
+                        'read from IMAGES_DIR/edits/<attribute>/s<strength>/<face>.png; between two measured strengths '
+                        'its metrics are blended linearly (FID/KID approximately). Use with --max_faces_per_attr.')
     p.add_argument('--target_acc', nargs='+', type=float, default=[80.0],
                    help='Editing accuracy (%%) every method is read at; one table per value.')
     p.add_argument('--match_metric', default='target_success', choices=['target_success', 'celeb_success'],
                    help='Which curve column the target accuracy refers to (R50 or CelebA r18).')
     p.add_argument('--only_attrs', nargs='+', type=int, default=None)
+    p.add_argument('--max_faces_per_attr', type=int, default=None,
+                   help='Only the first N kept faces of each attribute, as scripts/editing_curves.py '
+                        '--max_faces_per_attr: the subset an image-space editor (kind images: h-Edit, FlowEdit) '
+                        'was run on. Every method is then scored on those faces; pick the strengths from '
+                        'curves made with the same cap (output/curves_consensus_cap100).')
     p.add_argument('--arcface_weights', default='./data/model_ir_se50.pth')
     p.add_argument('--boundaries', default='./data/attr_boundaries_wplus.pth')
     p.add_argument('--sdflow_ckpt_dir', default='./data/ckpt')
@@ -571,8 +624,11 @@ def main(argv=None):
             composite=False, direction=d, src_value=sv, src_value_in_encoding=sv is not None)
 
     rec = {}                                    # (t, method, g) -> {metric: (N,) array, NaN where not measured}
-    feats = defaultdict(list)                   # (t, method, g) -> [(k, 2048)] edited features of the kept faces
+    feats = defaultdict(list)                   # (t, method, g[, measured strength]) -> [(k, 2048)] edited features
     src_feats = defaultdict(list)               # g -> unedited features of the kept faces
+    img_w = {}                                  # kind images: (t, method, g) -> {measured strength: weight}
+    has_images = any(s['kind'] == 'images' for s in specs)
+    taken = defaultdict(int)                    # --max_faces_per_attr: faces kept so far per attribute
     seen = 0
     with torch.no_grad():
         for img, latent, pred in tqdm(loader, desc='comparison'):
@@ -596,6 +652,8 @@ def main(argv=None):
             src_id_fn = indep_id.extract(src_256)
             src_id_arc = arc.extract(src_256) if arc is not None else None
             src_f = inception(src_256) if inception is not None else None
+            batch_ids = [args.sample_offset + seen + b for b in range(take)]
+            base512 = resize_for_judge(src, (512, 512)) if has_images else None
             for g in attrs:
                 li = args.attribute_index.index(g)
                 d = torch.where(sp[:, g] > 0.5, -1.0, 1.0)
@@ -603,6 +661,13 @@ def main(argv=None):
                 if args.face_set == 'consensus':       # as scripts/editing_curves.py --face_set consensus
                     _cs = sc_src[:, g]
                     keep = keep & ((_cs > CLEAR_HI) | (_cs < CLEAR_LO)) & ((_cs > 0.5) == (sp[:, g] > 0.5))
+                if args.max_faces_per_attr is not None:  # as scripts/editing_curves.py: the first N per attribute
+                    for b in range(keep.numel()):
+                        if keep[b]:
+                            if taken[g] < args.max_faces_per_attr:
+                                taken[g] += 1
+                            else:
+                                keep[b] = False
                 if not keep.any():
                     continue
                 kidx = keep.nonzero().view(-1).cpu().numpy()
@@ -612,48 +677,82 @@ def main(argv=None):
                 others = [j for j in attrs if j != g]
                 so = sp[:, others]
                 clear_o = (so > CLEAR_HI) | (so < CLEAR_LO)
+                def measure(face):
+                    """Every per-face metric of one batch of edited faces (and their Inception
+                    features of the kept faces, None without FID)."""
+                    f256 = resize_for_judge(face, (256, 256))
+                    ep = torch.sigmoid(indep_teacher(f256)[0])[:, :40]
+                    vals = {
+                        'acc': torch.where(sp[:, g] > 0.5, ep[:, g] < 0.5 - args.success_margin,
+                                           ep[:, g] > 0.5 + args.success_margin).float(),
+                        'ssim': gaussian_ssim((src_256 + 1) * 0.5, (f256 + 1) * 0.5),
+                        'lpips': lpips_fn(src_256, f256).flatten(),
+                        'pres': (((so > 0.5) == (ep[:, others] > 0.5)) & clear_o).float().sum(1)
+                        / clear_o.float().sum(1).clamp(min=1),
+                    }
+                    idf = (src_id_fn * indep_id.extract(f256)).sum(1)
+                    vals['id'] = (src_id_arc * arc.extract(f256)).sum(1) if arc is not None else idf
+                    if sc_src is not None:
+                        ce, cs = celeb_judge.scores(f256)[:, g], sc_src[:, g]
+                        both = (cs > CLEAR_HI) | (cs < CLEAR_LO)
+                        both = both & ((cs > 0.5) == (sp[:, g] > 0.5))
+                        ok = torch.where(cs > 0.5, ce < 0.5 - args.success_margin,
+                                         ce > 0.5 + args.success_margin).float()
+                        vals['acc_celeb'] = torch.where(both, ok, torch.full_like(ok, float('nan')))
+                    if clip_judge is not None:
+                        vals['clip'] = clip_judge.target_similarity(f256, li, d > 0)
+                        vals['clip_d'] = vals['clip'] - src_clip
+                    return vals, (inception(f256)[kidx] if inception is not None else None)
+
                 for t in args.target_acc:
                     for s in specs:
                         sc = strength[(t, s['name'], g)]
                         if sc is None:
                             continue
-                        face = edit(s['kind'], img, latent, src, attr_cond, id_cond, g, li, d, sc, sf_cond, pg_labels,
-                                    de_feat, cr=cr_margin(s))
-                        f256 = resize_for_judge(face, (256, 256))
-                        ep = torch.sigmoid(indep_teacher(f256)[0])[:, :40]
-                        vals = {
-                            'acc': torch.where(sp[:, g] > 0.5, ep[:, g] < 0.5 - args.success_margin,
-                                               ep[:, g] > 0.5 + args.success_margin).float(),
-                            'ssim': gaussian_ssim((src_256 + 1) * 0.5, (f256 + 1) * 0.5),
-                            'lpips': lpips_fn(src_256, f256).flatten(),
-                            'pres': (((so > 0.5) == (ep[:, others] > 0.5)) & clear_o).float().sum(1)
-                            / clear_o.float().sum(1).clamp(min=1),
-                        }
-                        idf = (src_id_fn * indep_id.extract(f256)).sum(1)
-                        vals['id'] = (src_id_arc * arc.extract(f256)).sum(1) if arc is not None else idf
-                        if sc_src is not None:
-                            ce, cs = celeb_judge.scores(f256)[:, g], sc_src[:, g]
-                            both = (cs > CLEAR_HI) | (cs < CLEAR_LO)
-                            both = both & ((cs > 0.5) == (sp[:, g] > 0.5))
-                            ok = torch.where(cs > 0.5, ce < 0.5 - args.success_margin,
-                                             ce > 0.5 + args.success_margin).float()
-                            vals['acc_celeb'] = torch.where(both, ok, torch.full_like(ok, float('nan')))
-                        if clip_judge is not None:
-                            vals['clip'] = clip_judge.target_similarity(f256, li, d > 0)
-                            vals['clip_d'] = vals['clip'] - src_clip
-                        r = rec.setdefault((t, s['name'], g), {k: np.full(N, np.nan) for k in PER_FACE})
+                        key = (t, s['name'], g)
+                        if s['kind'] == 'images':
+                            # only the measured strengths exist as images: the metrics of the one or two
+                            # around sc, blended with the weights that interpolated the accuracy curve
+                            bracket = measured_bracket(s['csv'], name(g), sc)
+                            if not bracket:
+                                continue
+                            img_w[key] = dict(bracket)
+                            vals, ok_all = None, keep.clone().cpu()
+                            for ms, w in bracket:
+                                face, found = load_edit_images(s['images_dir'], name(g), ms, batch_ids, keep, base512)
+                                v, fi = measure(face)
+                                ok_all &= found
+                                vals = {k: w * x for k, x in v.items()} if vals is None else \
+                                    {k: vals[k] + w * v[k] for k in vals}
+                                if fi is not None:
+                                    fk = found[torch.as_tensor(kidx)].numpy()
+                                    if fk.any():
+                                        feats[key + (ms,)].append(fi[fk])
+                            okd = ok_all.to(vals['acc'].device)
+                            vals = {k: torch.where(okd, x, torch.full_like(x, float('nan'))) for k, x in vals.items()}
+                        else:
+                            vals, fi = measure(edit(s['kind'], img, latent, src, attr_cond, id_cond, g, li, d, sc,
+                                                    sf_cond, pg_labels, de_feat, cr=cr_margin(s)))
+                            if fi is not None:
+                                feats[key].append(fi)
+                        r = rec.setdefault(key, {k: np.full(N, np.nan) for k in PER_FACE})
                         for k, v in vals.items():
                             r[k][seen + kidx] = v.double().cpu().numpy()[kidx]
-                        if inception is not None:
-                            feats[(t, s['name'], g)].append(inception(f256)[kidx])
             seen += take
 
     fid_kid = {}
     if inception is not None:
-        for (t, m, g), fl in feats.items():
+        parts = defaultdict(list)       # (t, m, g) -> [(weight, fid, kid)]; kind images: one per measured strength
+        for key, fl in feats.items():
+            t, m, g = key[:3]
             fe, fs = np.concatenate(fl), np.concatenate(src_feats[g])
             if len(fe) > 2:
-                fid_kid[(t, m, g)] = {'fid': fid_from_features(fe, fs), 'kid': kid_from_features(fe, fs)}
+                w = 1.0 if len(key) == 3 else img_w[(t, m, g)].get(key[3], 0.0)
+                parts[(t, m, g)].append((w, fid_from_features(fe, fs), kid_from_features(fe, fs)))
+        for k, lst in parts.items():
+            W = sum(w for w, _, _ in lst)
+            if W > 0:                   # kind images between two strengths: FID / KID blended linearly (approximate)
+                fid_kid[k] = {'fid': sum(w * f for w, f, _ in lst) / W, 'kid': sum(w * q for w, _, q in lst) / W}
 
     all_out = {}
     for t in args.target_acc:
@@ -687,6 +786,7 @@ def main(argv=None):
                               'consistent_reading': args.consistent_reading,
                               'reading_rule': {s['name']: cr_margin(s) for s in specs},
                               'face_set': args.face_set,
+                              'max_faces_per_attr': args.max_faces_per_attr,
                               'target_acc': args.target_acc, 'match_metric': args.match_metric,
                               'attributes': [name(a) for a in attrs], 'eval_resize': args.eval_resize,
                               'id_model': 'ArcFace IR-SE50' if arc is not None else 'facenet casia-webface',
