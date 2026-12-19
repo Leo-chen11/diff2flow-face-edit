@@ -1,5 +1,7 @@
 # 暫停中的實驗（2026-12-18 暫停）
 
+**2026-12-19 恢復，順序改為：** nohandoff → ot_attr（同一個 `final256x` 佇列）→ final256 seed 2（`WAIT_TAG=final256x`，等前一個佇列結束）。final256fix 已訓練並評分完成，等 seed 2 出來再判讀。
+
 三個第二階段的重訓實驗都在 cchen 上跑，都從共用的第一階段 checkpoint（50k）接續，用 final256 的配方，跑到 130k，跑完自動評分（consensus 臉、held-out 500 張、不用 CR）。只有一張 GPU，要依序跑。
 
 基底 run：`output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long`
