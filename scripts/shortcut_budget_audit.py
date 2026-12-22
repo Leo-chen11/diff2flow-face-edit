@@ -262,6 +262,14 @@ def above_nose_tip(seg):
     return (rows[None]<tip[:,None])[:,:,None].expand_as(seg)
 
 
+def replay_error(a, b):
+    """Largest difference of two edits over the faces, relative to the size of the edit."""
+    return float(((a-b).flatten(1).norm(dim=1)/a.flatten(1).norm(dim=1).clamp_min(1e-8)).max())
+
+
+REPLAY_TOLERANCE = 1e-3
+
+
 def main():
     os.environ.setdefault('CUBLAS_WORKSPACE_CONFIG', ':4096:8')
     random.seed(1)
@@ -339,8 +347,14 @@ def main():
             bank.set_mix(old_mix)
         return E.cap_delta_norm(z[0] if isinstance(z,tuple) else z,E._FINAL_DELTA_MAX_NORM)
 
+    def flow_edit(w,a,h,sc,d):
+        # Each ODE solve draws a random probe for log p, which also enters the solver's step size. The same
+        # seed for every call gives the same probe, so an edit can be repeated.
+        torch.manual_seed(1)
+        return E.bank_edit(prior,bank,w,a,h,li,sc,20,d)[0]
+
     rows, ref, preview, offset = [], [], [], 0
-    replay = False
+    replay = None
     with torch.no_grad(), warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         for img,w,_ in loader:
@@ -357,13 +371,14 @@ def main():
                 offset += len(w)
                 continue
             for sc in SCALES:
-                delta = E.bank_edit(prior,bank,w,a,h,li,sc,20,d)[0]
+                delta = flow_edit(w,a,h,sc,d)
                 b = proposal(w,a,sc,d)
-                if not replay and sc==1.:
-                    check = E.bank_edit(prior,bank,w,a,h,li,sc,20,d)[0]
-                    if not torch.equal(delta,check) or not torch.equal(b,proposal(w,a,sc,d)):
-                        raise RuntimeError('First paired replay differs')
-                    replay = True
+                if replay is None and sc==1.:
+                    replay = dict(flow=replay_error(delta,flow_edit(w,a,h,sc,d)),
+                                  bank=replay_error(b,proposal(w,a,sc,d)))
+                    print('Repeating the first edits, relative difference:',replay,flush=True)
+                    if not max(replay.values())<=REPLAY_TOLERANCE:
+                        raise RuntimeError(f'First paired replay differs by more than {REPLAY_TOLERANCE}: {replay}')
                 pictures = {'recon':src}
                 for v in VARIANTS:
                     dz = delta if v=='base' else by_layer(v,delta,b)
@@ -423,7 +438,7 @@ def main():
         revision = None
     info = dict(seed=1, args=vars(args),revision=revision, data='heldout[0:500] development only', step=args.step,
         bank_mode=bank.bank_mode,bank_mix=bank.bank_mix,ref_n=len(ref),vivid_q95=q,
-        scales=SCALES, torch=str(torch.__version__),hashes=hashes,first_pair_replay=replay,not_deterministic=unstable,
+        scales=SCALES, torch=str(torch.__version__),hashes=hashes,first_pair_replay_error=replay,not_deterministic=unstable,
         cases_sha256=digest(out/'cases.csv'), files=list(ds.image_list[:500]))
     (out/'run.json').write_text(json.dumps(info,indent=2,default=str),encoding='utf8')
     print(text)

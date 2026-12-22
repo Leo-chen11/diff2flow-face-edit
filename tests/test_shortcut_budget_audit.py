@@ -81,6 +81,13 @@ class TestAudit(unittest.TestCase):
             self.assertLessEqual(len({x.count('|') for x in table}), 1)
         self.assertIn('| cut8 - base | NA |', text)
 
+    def test_replay_error(self):
+        x = torch.ones(3, 18, 512)
+        y = x.clone()
+        y[1] *= 1.01
+        self.assertAlmostEqual(audit.replay_error(x, y), .01, places=5)
+        self.assertEqual(audit.replay_error(x, x), 0)
+
     def test_beard_is_left_out(self):
         seg = torch.zeros(2, 20, 20)
         seg[:, 2:18, 2:18] = 1
@@ -135,6 +142,7 @@ class TestAudit(unittest.TestCase):
             out = torch.zeros_like(w)
             out[:, 0, 0], out[:, 0, 1] = d * sc * 2.5, -sc * (d < 0) * 2.
             out[:, 12, 0], out[:, 12, 1] = -d * sc, -d * sc
+            out[:, 5] = torch.randn(512) * .1                 # the ODE solver's random probe
             return out, None, None
 
         def parser():
@@ -191,7 +199,9 @@ class TestAudit(unittest.TestCase):
             out = run / 'appearance_budget_dev'
             self.assertEqual({f.name for f in out.iterdir()}, {'cases.csv', 'curves.csv', 'contrasts.csv', 'budget_check.csv',
                                                                'report.md', 'Male.png', 'run.json'})
-            self.assertEqual(json.loads((out / 'run.json').read_text())['bank_mode'], 'anneal')
+            info = json.loads((out / 'run.json').read_text())
+            self.assertEqual(info['bank_mode'], 'anneal')
+            self.assertEqual(info['first_pair_replay_error'], dict(flow=0., bank=0.))
             with open(out / 'contrasts.csv') as f:
                 got = {(x['direction'], x['contrast'], x['metric']): x for x in csv.DictReader(f) if x['r50'] == '0.9'}
             value = lambda *k: float(got[k]['difference'])
