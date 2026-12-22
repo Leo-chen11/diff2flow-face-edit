@@ -14,6 +14,11 @@ along the linear boundaries of the protected attributes is removed. Variants of 
          Stricter than core where one of them is tied to the edited attribute: the tied part has to be
          made up for as well, so watch the `corr` column (size of the correction / size of the edit)
   b2_half  half of that correction
+  bank     the direction bank's own edit (no Flow), at the strength and magnitude it learned
+  cut<L>   the Flow's edit in W+ layers below L only (cut8: layers 0-7); the rest stays the source's
+  swap<L>  the Flow's edit below L, the bank's from L on. StyleGAN2's later layers carry colour: this asks
+           whether the Flow's bright red lips and pale skin come from there, and whether the bank's
+           natural colours can replace them while the Flow keeps the shape
 
 In core and all, every protected direction first loses its component along the edited attribute's own direction, so the
 edited attribute's linear score still moves as far as before (true for b2 too). The edits differ in size, so the variants
@@ -21,6 +26,12 @@ are compared at the same accuracy, never at the same strength.
 
     python -m scripts.fit_attr_boundaries --preds_file ./data/ffhq_e4e_preds_continuous.pth   # once
     python -u -m scripts.shortcut_guard --checkpoint_dir <run> --step 130000
+    python -u -m scripts.shortcut_guard --checkpoint_dir <run> --step 130000 --only_attrs 20 \\
+        --variants bank cut8 cut10 swap8 swap10
+
+The judges only say whether there IS lipstick, not how red it is, so colour is measured on the image:
+lip a* = mean redness (CIELAB) of the lips BiSeNet finds; vivid % = share of edits redder than 95% of the
+real women's reconstructions (5% would be natural); skin L* = change of the skin's lightness.
 
 Default faces: the 500 development faces (the variant is chosen on them); confirm the chosen one with
 --sample_offset 500. Writes into <run>/shortcut_guard_*:
@@ -29,9 +40,11 @@ Default faces: the 500 development faces (the variant is chosen on them); confir
   side40.csv    change of all 40 attributes, per direction, strength and judge
   <attribute>.png  the first faces of each direction, every variant at the same strength
 """
+import argparse
 import csv
 import json
 import os
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -46,7 +59,40 @@ MAKEUP, NO_BEARD, PALE, EARRINGS, LIPSTICK = 18, 24, 26, 34, 36
 COSMETIC = (MAKEUP, LIPSTICK, EARRINGS, PALE)
 VARIANTS = ('base', 'core', 'all', 'b2_half', 'b2_full')
 B2 = {'b2_half': .5, 'b2_full': 1.}
+SKIN, LIPS = (1,), (12, 13)           # BiSeNet classes
 CLEAR_LO, CLEAR_HI = .35, .65         # as scripts/editing_curves.py
+
+
+def variant_name(x):
+    if x in VARIANTS or x == 'bank' or (re.fullmatch(r'(cut|swap)\d+', x) and 0 < int(re.sub(r'\D', '', x)) < 18):
+        return x
+    raise argparse.ArgumentTypeError(f'unknown variant {x}: {", ".join(VARIANTS)}, bank, cut<1-17>, swap<1-17>')
+
+
+def by_layer(variant, flow, bank):
+    """bank, cut<L> and swap<L>."""
+    if variant == 'bank':
+        return bank
+    at = int(re.sub(r'\D', '', variant))
+    late = bank[:, at:] if variant.startswith('swap') else torch.zeros_like(flow[:, at:])
+    return torch.cat((flow[:, :at], late), 1)
+
+
+def lab(img):
+    """CIELAB (D65) of [-1, 1] sRGB images, (B, 3, H, W)."""
+    c = ((img.float() + 1) / 2).clamp(0, 1)
+    c = torch.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
+    m = c.new_tensor([[.4124564, .3575761, .1804375], [.2126729, .7151522, .0721750], [.0193339, .1191920, .9503041]])
+    x = torch.einsum('ij,bjhw->bihw', m, c) / c.new_tensor([.95047, 1., 1.08883])[None, :, None, None]
+    f = torch.where(x > .008856, x.clamp_min(1e-9) ** (1 / 3), 7.787 * x + 16 / 116)
+    return torch.stack((116 * f[:, 1] - 16, 500 * (f[:, 0] - f[:, 1]), 200 * (f[:, 1] - f[:, 2])), 1)
+
+
+def region_mean(channel, seg, classes, min_pixels=30):
+    """Mean of a (B, H, W) channel over the parsed classes; NaN where they are hardly visible."""
+    m = torch.isin(seg, torch.tensor(classes, device=seg.device, dtype=seg.dtype)).float()
+    n = m.sum((1, 2))
+    return torch.where(n >= min_pixels, (channel * m).sum((1, 2)) / n.clamp_min(1), torch.full_like(n, float('nan')))
 
 
 def protected(variant, g, usable):
@@ -145,9 +191,10 @@ def strength_at(rows, target):
     return None
 
 
-def report(curves, side, beard, attrs, name, usable, targets=(.8, .9)):
+def report(curves, side, beard, attrs, name, usable, targets=(.8, .9), look=None, vivid=None):
     """side: {(variant, g, direction, strength): (n, 40) mean of both judges' changes}; beard: the same
-    keys, share of bearded sources left without a beard (both judges)."""
+    keys, share of bearded sources left without a beard (both judges). look: the same keys, (n, 2) lip a*
+    of the edit and change of skin L*; vivid: the lip a* only 5% of the real women exceed."""
     def at(values, s):
         xs = sorted(values)
         return float(np.interp(s, xs, [values[x] for x in xs])) if xs else float('nan')
@@ -157,17 +204,21 @@ def report(curves, side, beard, attrs, name, usable, targets=(.8, .9)):
              'Changes are in probability points (mean of R50 and r18). "others" = mean absolute change of the '
              'attributes the `all` variant protects. corr = length of the correction / length of the edit. '
              '`--` = the accuracy is not reached.', '']
+    if look:
+        lines += [f'Vivid = lips redder than 95% of the real women (a* > {vivid:.1f}).', '']
+    more = 3 if look else 0
     for g in attrs:
         lines += [f'## {name(g)}', '',
                   '| R50 | variant | strength | corr | ArcFace | r18 % | edit | others | makeup | lipstick | earrings | pale |'
-                  + (' beard gone % |' if g == 20 else ''), '|' + '---|' * (13 if g == 20 else 12)]
+                  + (' lip a* | vivid % | skin L* |' if look else '') + (' beard gone % |' if g == 20 else ''),
+                  '|' + '---|' * ((13 if g == 20 else 12) + more)]
         watch = protected('all', g, usable)
         for t in targets:
             for v in curves:
                 rows = [r for r in curves[v] if r['attribute'] == name(g)]
                 s = strength_at(rows, t)
                 if s is None:
-                    lines.append(f'| {t:.0%} | {v} | -- |' + ' |' * (10 if g == 20 else 9))
+                    lines.append(f'| {t:.0%} | {v} | -- |' + ' |' * ((10 if g == 20 else 9) + more))
                     continue
                 head = (f'| {t:.0%} | {v} | {s:.2f} | {at({r["strength"]: r["correction"] for r in rows}, s):.2f} | {at({r["strength"]: r["id_arc"] for r in rows}, s):.3f} | '
                         f'{at({r["strength"]: r["celeb_success"] for r in rows}, s) * 100:.1f} |')
@@ -179,6 +230,11 @@ def report(curves, side, beard, attrs, name, usable, targets=(.8, .9)):
                     cells = [at({x: float(m[:, a].mean()) for x, m in c.items()}, s)
                              for a in (MAKEUP, LIPSTICK, EARRINGS, PALE)]
                     row = f'{head} {d} | {others * 100:.1f} | ' + ' | '.join(f'{x * 100:+.1f}' for x in cells) + ' |'
+                    if look:
+                        k = {x[3]: m for x, m in look.items() if x[:3] == (v, g, d)}
+                        row += (f' {at({x: float(np.nanmean(m[:, 0])) for x, m in k.items()}, s):.1f} |'
+                                f' {at({x: float(np.mean(m[:, 0][~np.isnan(m[:, 0])] > vivid)) for x, m in k.items()}, s) * 100:.0f} |'
+                                f' {at({x: float(np.nanmean(m[:, 1])) for x, m in k.items()}, s):+.1f} |')
                     if g == 20:
                         b = {k[3]: x for k, x in beard.items() if k[:3] == (v, g, d) and x == x}
                         row += f' {at(b, s) * 100:.0f} |' if b else ' |'
@@ -193,7 +249,9 @@ def main():
     from tqdm import tqdm
     import evaluation.evaluate_sdflow as E
     from models.arcface import ArcFaceJudge
+    from common.face_parser import FaceParser
     from models.dataset import SDFlowDataset
+    from scripts.editing_curves import parse_seg
     from scripts.phase1_5 import reserve_output, sheet
 
     p = E.build_parser()
@@ -203,7 +261,8 @@ def main():
     p.add_argument('--arcface_weights', default='./data/model_ir_se50.pth')
     p.add_argument('--preview_strength', type=float, default=.8, help='One of --scales.')
     p.add_argument('--preview_faces', type=int, default=3, help='Per attribute and direction.')
-    p.add_argument('--variants', nargs='+', choices=VARIANTS, default=list(VARIANTS))
+    p.add_argument('--variants', nargs='+', type=variant_name, default=list(VARIANTS))
+    p.add_argument('--only_attrs', nargs='+', type=int, help='e.g. 20 for Male alone')
     p.add_argument('--out_dir', type=Path)
     p.set_defaults(independent_attr_weights='./data/r50_celebahq_eval.pth', independent_attr_backbone='r50')
     args = E.apply_run_config(p.parse_args())
@@ -215,7 +274,8 @@ def main():
     if not os.path.exists(args.boundaries40):
         raise SystemExit(f'No {args.boundaries40}. First run:\n  python -m scripts.fit_attr_boundaries '
                          '--preds_file ./data/ffhq_e4e_preds_continuous.pth')
-    variants = [v for v in VARIANTS if v == 'base' or v in args.variants]
+    variants = list(dict.fromkeys(['base'] + args.variants))
+    layered = [v for v in variants if v not in VARIANTS]
     if args.step is None:
         args.step = E._latest_step(args.checkpoint_dir)
 
@@ -224,7 +284,10 @@ def main():
     if r18 is None:
         raise SystemExit('Needs the CelebA r18 judge (--celeba_attr_judge_weights)')
     arc = ArcFaceJudge(args.arcface_weights)
-    attrs, name = list(args.attribute_index), lambda g: E.ATTR_NAMES.get(g, f'attr{g}')
+    if bank is None and any(v == 'bank' or v.startswith('swap') for v in layered):
+        raise SystemExit('bank / swap variants need a run that has a direction bank')
+    parser = FaceParser(weights_path=args.face_parser_weights).cuda().eval()
+    attrs, name = list(args.only_attrs or args.attribute_index), lambda g: E.ATTR_NAMES.get(g, f'attr{g}')
     b = torch.load(args.boundaries40, map_location='cpu')
     normals, auc = b['normals'].float().reshape(40, -1).cuda(), b['auc'].float()
     usable = {a for a in range(40) if float(auc[a]) >= args.min_auc}
@@ -234,7 +297,22 @@ def main():
     bases = {(v, g): guard_basis(normals, g, protected(v, g, usable)) for v in ('base', 'core', 'all') for g in attrs}
     sided = {g: one_sided(normals, g, usable) for g in attrs}
 
-    def apply(v, g, delta):
+    def bank_only(w, a, li, sc, g, d):
+        new = a.clone()
+        new[:, li] = E.edited_attr_value(a[:, li], sc, g, direction=d)
+        mode, mix = bank.bank_mode, bank.bank_mix
+        try:
+            bank.set_mode('replace')            # with zero flow the orthogonal residual is exactly zero
+            out = bank(torch.zeros_like(w), new - a, attr_idx=torch.full((len(w),), li, device=w.device, dtype=torch.long),
+                       latent=w, route_scores=a)
+        finally:
+            bank.set_mode(mode)
+            bank.set_mix(mix)
+        return E.cap_delta_norm(out[0] if isinstance(out, tuple) else out, E._FINAL_DELTA_MAX_NORM)
+
+    def apply(v, g, delta, proposal):
+        if v in layered:
+            return by_layer(v, delta, proposal)
         return no_increase(delta, *sided[g], B2[v]) if v in B2 else guard(delta, bases[v, g])
     for g in attrs:
         print(f'{name(g)}: core protects {[NAMES40[a] for a in protected("core", g, usable)]}; '
@@ -251,12 +329,17 @@ def main():
     loader = data.DataLoader(data.Subset(ds, range(args.sample_offset, end)), batch_size=args.batch, num_workers=4)
 
     rec = {v: defaultdict(lambda: defaultdict(list)) for v in variants}
-    side, bearded = defaultdict(list), defaultdict(list)
+    side, bearded, look, women = defaultdict(list), defaultdict(list), defaultdict(list), []
     previews, seen = defaultdict(list), args.sample_offset
 
     def read(face):
         x = E.resize_for_judge(face, (256, 256))
         return torch.sigmoid(r50(x)[0])[:, :40], r18.scores(x)[:, :40], arc.extract(x)
+
+    def colour(face):
+        x = E.resize_for_judge(face, (256, 256))
+        seg, c = parse_seg(parser, x)[:, 0], lab(x)
+        return region_mean(c[:, 1], seg, LIPS), region_mean(c[:, 0], seg, SKIN)
 
     with torch.no_grad():
         for img, w, _ in tqdm(loader, desc='shortcut guard'):
@@ -264,6 +347,8 @@ def main():
             _, h, a = conditioner.make_condition(img, w, id_criterion)
             src = G([w], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
             s50, s18, sarc = read(src)
+            src_lip, src_skin = colour(src)
+            women += src_lip[(s50[:, 20] < CLEAR_LO) & (s18[:, 20] < CLEAR_LO)].tolist()
             for g in attrs:
                 li = args.attribute_index.index(g)
                 clear = lambda x: (x > CLEAR_HI) | (x < CLEAR_LO)
@@ -283,13 +368,16 @@ def main():
                         raw, _ = prior(z, torch.cat([h, new], 1), pad, reverse=True)
                         delta = E.cap_delta_norm(raw - w, E._FINAL_DELTA_MAX_NORM)
                     faces = {}
+                    proposal = bank_only(w, a, li, sc, g, d) if bank is not None and layered else None
                     size = delta.flatten(1).norm(dim=1).clamp_min(1e-8)
                     for v in variants:
-                        new_delta = apply(v, g, delta)
+                        new_delta = apply(v, g, delta, proposal)
                         face = G([w + new_delta], input_is_latent=True,
                                  randomize_noise=False)[0].clamp(-1, 1)
                         faces[v] = face
                         e50, e18, earc = read(face)
+                        lip, skin = colour(face)
+                        looks = torch.stack((lip, skin - src_skin), 1)
                         r = rec[v][g, sc]
                         r['acc'] += (d * (e50[:, g] - .5) > 0)[keep].float().tolist()
                         r['celeb'] += (d * (e18[:, g] - .5) > 0)[keep].float().tolist()
@@ -301,6 +389,7 @@ def main():
                             m = keep & (d == s)
                             if m.any():
                                 side[v, g, label, sc].append(change[m].cpu().numpy())
+                                look[v, g, label, sc].append(looks[m].cpu().numpy())
                                 if g == 20:
                                     bearded[v, g, label, sc] += gone[m & beard].float().tolist()
                     if sc == args.preview_strength:
@@ -312,7 +401,10 @@ def main():
                                                                           **{v: small(faces[v]) for v in variants})))
             seen += len(w)
 
-    side = {k: np.concatenate(x) for k, x in side.items()}
+    side, look = ({k: np.concatenate(x) for k, x in t.items()} for t in (side, look))
+    women = np.asarray(women)[~np.isnan(women)]
+    vivid = float(np.percentile(women, 95))
+    print(f'Real women ({len(women)} reconstructions): lip a* mean {women.mean():.1f}, 95th percentile {vivid:.1f}')
     beard = {k: float(np.mean(x)) if x else float('nan') for k, x in bearded.items()}
     curves = {v: add_all([curve_row(name(g), sc, rec[v][g, sc]) for g in attrs for sc in args.scales
                           if rec[v][g, sc]['acc']], len(attrs)) for v in variants}
@@ -323,11 +415,15 @@ def main():
             wr.writerows(rows)
     with open(out / 'side40.csv', 'w', newline='') as f:
         wr = csv.writer(f)
-        wr.writerow(['variant', 'attribute', 'direction', 'strength', 'n', 'beard_gone', 'n_beard'] + NAMES40)
+        wr.writerow(['variant', 'attribute', 'direction', 'strength', 'n', 'beard_gone', 'n_beard', 'lip_a',
+                     'vivid_lips', 'skin_L_change'] + NAMES40)
         for k, m in side.items():
-            wr.writerow([k[0], name(k[1]), k[2], k[3], len(m), beard.get(k, ''), len(bearded.get(k, []))]
+            wr.writerow([k[0], name(k[1]), k[2], k[3], len(m), beard.get(k, ''), len(bearded.get(k, [])),
+                         round(float(np.nanmean(look[k][:, 0])), 2),
+                         round(float(np.mean(look[k][:, 0][~np.isnan(look[k][:, 0])] > vivid)), 4),
+                         round(float(np.nanmean(look[k][:, 1])), 2)]
                         + [round(float(x), 4) for x in m.mean(0)])
-    text = report(curves, side, beard, attrs, name, usable)
+    text = report(curves, side, beard, attrs, name, usable, look=look, vivid=vivid)
     (out / 'report.md').write_text(text + '\n')
     for g in attrs:
         shown = previews[g, 1.] + previews[g, -1.]
@@ -338,7 +434,7 @@ def main():
     (out / 'run.json').write_text(json.dumps(dict(
         checkpoint_dir=str(args.checkpoint_dir), step=args.step, sample_offset=args.sample_offset,
         num_samples=args.num_samples, scales=args.scales, boundaries=args.boundaries40, min_auc=args.min_auc,
-        variants=variants,
+        variants=variants, vivid_lip_a=vivid, women_lip_a=float(women.mean()), n_women=len(women),
         protected={v: {name(g): [NAMES40[a] for a in protected(v, g, usable)] for g in attrs} for v in ('core', 'all')}),
         indent=2))
     print(text)

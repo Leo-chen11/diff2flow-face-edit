@@ -69,6 +69,26 @@ class TestGuard(unittest.TestCase):
         same[36] = -t                                                # inseparable: dropped, not exploded
         self.assertEqual(len(sg.one_sided(same, 20, ALL40)[0]), 3)
 
+    def test_layers_and_colour(self):
+        flow, bank = torch.randn(2, 18, 512), torch.randn(2, 18, 512)
+        swap, cut = sg.by_layer('swap10', flow, bank), sg.by_layer('cut8', flow, bank)
+        self.assertTrue(torch.equal(swap[:, :10], flow[:, :10]) and torch.equal(swap[:, 10:], bank[:, 10:]))
+        self.assertTrue(torch.equal(cut[:, :8], flow[:, :8]) and cut[:, 8:].eq(0).all())
+        self.assertIs(sg.by_layer('bank', flow, bank), bank)
+        for bad in ('swap0', 'cut18', 'swap', 'x'):
+            with self.assertRaises(Exception):
+                sg.variant_name(bad)
+        self.assertEqual(sg.variant_name('cut8'), 'cut8')
+        # reference CIELAB values of pure red, white and black
+        px = torch.tensor([[1., -1., -1.], [1., 1., 1.], [-1., -1., -1.]])[:, :, None, None].expand(-1, -1, 8, 8)
+        got = sg.lab(px)[:, :, 0, 0]
+        torch.testing.assert_close(got, torch.tensor([[53.24, 80.09, 67.20], [100., 0., 0.], [0., 0., 0.]]), atol=.05, rtol=0)
+        seg = torch.zeros(3, 8, 8)
+        seg[:2, :5] = 12
+        lips = sg.region_mean(sg.lab(px)[:, 1], seg, sg.LIPS)
+        self.assertAlmostEqual(lips[0].item(), 80.09, places=1)
+        self.assertTrue(torch.isnan(lips[2]))
+
     def test_strength_and_report(self):
         rows = [dict(strength=s, target_success=a) for s, a in ((.2, .3), (.6, .7), (1., .9))]
         self.assertAlmostEqual(sg.strength_at(rows, .8), .8)
@@ -98,6 +118,11 @@ class TestGuard(unittest.TestCase):
         table = text.split('## Male')[1].split('## Young')[0]
         columns = {x.count('|') for x in table.split('\n') if x.startswith('|')}
         self.assertEqual(columns, {14})
+        look = {k: np.column_stack((np.array([10., 20., 50., np.nan]), np.full(4, 2.))) for k in side}
+        text = sg.report(curves, side, beard, [20, 39], name, ALL40, look=look, vivid=30.)
+        for part, n in ((text.split('## Male')[1].split('## Young')[0], 17), (text.split('## Young')[1], 16)):
+            self.assertEqual({x.count('|') for x in part.split('\n') if x.startswith('|')}, {n})
+        self.assertIn('| 26.7 | 33 | +2.0 |', text)
 
 
 if __name__ == '__main__':
