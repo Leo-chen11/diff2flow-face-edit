@@ -1,5 +1,6 @@
 """scripts/shortcut_budget_audit.py: matched-accuracy pairing, intervals, beard-safe skin colour, whole run."""
 import argparse
+import contextlib
 import csv
 import json
 import sys
@@ -33,6 +34,21 @@ def cases(n=120, seed=0):
                                  nobeard_de=nan if beard else 5., skin_L=0., abs_L=0., skin_b=0., abs_b=0.,
                                  bg_de=nan if i == 0 and v == 'bank' else 1., bg_fraction=.3))
     return rows
+
+
+@contextlib.contextmanager
+def replaced_modules(fake):
+    """Like patch.dict(sys.modules, fake), but keeps modules torch loads meanwhile: some cannot load twice."""
+    before = {k: sys.modules.get(k) for k in fake}
+    sys.modules.update(fake)
+    try:
+        yield
+    finally:
+        for k, m in before.items():
+            if m is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = m
 
 
 class TestAudit(unittest.TestCase):
@@ -165,7 +181,7 @@ class TestAudit(unittest.TestCase):
             argv = ['x', '--checkpoint_dir', tmp, '--index_file', f'{tmp}/i.txt', '--direction_bank_path', f'{tmp}/b.pth']
             state = torch.get_rng_state()
             try:
-                with patch.dict(sys.modules, fake), patch.object(sys, 'argv', argv), \
+                with replaced_modules(fake), patch.object(sys, 'argv', argv), \
                         patch.object(torch.Tensor, 'cuda', lambda self, *a, **k: self), \
                         patch.object(torch.nn.Module, 'cuda', lambda self, *a, **k: self):
                     audit.main()
