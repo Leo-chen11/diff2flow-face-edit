@@ -151,3 +151,19 @@ cd ~/d2f && B=output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long_a
 
 - **main 的 Ours 是否為 final256：** `curves_consensus/ours_nocr_off500.csv` 的 json 寫的是 `from50k_long`。用 ArcFace 階梯核對（final256 應為 0.936 / 0.920 / 0.904 / 0.887 / 0.868 / 0.843 / 0.826）。
 - **LPIPS / FID / CLIP 對照表**（`comparison_table.py`）：目前跑的是原本的 Ours；ID-Style 的權重要放在 `output/baselines/idstyle_learnable/`。
+
+## 男變女的紅唇與膚色：分層拼接（待跑）
+
+phase1_5 的 8 張預覽（final256fix 130k，強度 1.0）：男變女三張臉的唇色紅度 a*，Flow 57/59/68，方向庫 29/35/39，
+原圖 31/33/36；扣掉線性口紅方向（`Flow - proj`）仍是 56/56/65，所以後處理投影結案。8 張臉只是線索。
+
+`scripts/shortcut_budget_audit.py`：只測 Male、開發集 0–499、兩個方向各自對齊 R50，比較 `base`、`bank`、`cut8/10`
+（後段保留原圖）與 `swap8/10`（後段用方向庫）。不用重訓。
+
+```bash
+nohup python -u -m scripts.shortcut_budget_audit --checkpoint_dir output/SDFlow/multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long_abl_custom_s1_final256fix --step 130000 > budget_audit.log 2>&1 &
+```
+
+- 膚色看 `upper DE`（鼻尖以上的皮膚）。`skin DE` 含鬍子區域，刮鬍子也會改變它。
+- `contrasts.csv`：以臉為單位成對重抽樣的 95% 區間。先看 `swap - cut`（方向庫後段有沒有額外價值），再看 `swap - base`。
+- 只有 `swap` 優於同切點的 `cut`，才支持方向庫的貢獻。之後才考慮訓練時的變化預算（尚未實作）。

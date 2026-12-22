@@ -33,6 +33,9 @@ The judges only say whether there IS lipstick, not how red it is, so colour is m
 lip a* = mean redness (CIELAB) of the lips BiSeNet finds; vivid % = share of edits redder than 95% of the
 real women's reconstructions (5% would be natural); skin L* = change of the skin's lightness.
 
+R50 accuracy is matched over add and remove together, then the side effects are shown per direction. For
+bank / cut / swap on Male use scripts/shortcut_budget_audit.py, which matches each direction separately.
+
 Default faces: the 500 development faces (the variant is chosen on them); confirm the chosen one with
 --sample_offset 500. Writes into <run>/shortcut_guard_*:
   report.md     per attribute at R50 80 / 90%: ArcFace, r18 accuracy, side effects, beards removed
