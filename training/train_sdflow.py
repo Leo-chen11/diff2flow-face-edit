@@ -31,6 +31,7 @@ from common.region_stat_loss import (dilate_mask, directional_region_area_loss,
                                      outside_region_preservation_loss)
 from models.dataset import IndexedDataset, SDFlowDataset
 from models.flows.flow import cnf
+from models.layer_gate import attach_gate, check_gate_state, gate_delta
 from models.flows.normalization import MovingBatchNormNd
 from models.flows.utils import modify_one_attribute, standard_normal_logprob
 from models.attribute_estimator import make_attr_classifier
@@ -479,6 +480,8 @@ def load_module_checkpoint(module, save_dir, prefix, step, strict=False):
     if not os.path.exists(ckpt_path):
         raise FileNotFoundError(f'[Resume] missing {prefix} checkpoint: {ckpt_path}')
     state = torch.load(ckpt_path, map_location='cpu')
+    if prefix == 'prior':
+        check_gate_state(module, state)
     result = module.load_state_dict(state, strict=strict)
     print(f'[Resume] loaded {prefix} from {ckpt_path}')
     if not strict and (result.missing_keys or result.unexpected_keys):
@@ -621,6 +624,12 @@ def generate_test_image(flow_model:torch.nn.Module,
             if args is not None:      # the same final cap the training step applies
                 guided_delta, _ = cap_delta_norm(guided_delta, args.final_delta_max_norm)
             new_latents = source_latent + guided_delta
+        elif hasattr(flow_model, 'layer_gate'):
+            delta, _ = gate_delta(flow_model, source_latent, new_latents_raw - source_latent,
+                                  test_attr_cond, new_attr_cond)
+            if args is not None:
+                delta, _ = cap_delta_norm(delta, args.final_delta_max_norm)
+            new_latents = source_latent + delta
         else:
             new_latents = new_latents_raw
 
@@ -2092,7 +2101,11 @@ if __name__ == '__main__':
                              'remove the safety net it exists to provide.')
     parser.add_argument('--id_hinge_threshold', type=float, default=0.8,
                         help='Identity cosine-similarity floor for --id_loss_hinge.')
+    parser.add_argument('--adaptive_layer_gate', action='store_true',
+                        help='G1: learn per-example W+ layer gains on the no-bank flow edit')
     args = parser.parse_args()
+    if args.adaptive_layer_gate and args.direction_bank_path:
+        parser.error('G1 requires a no-bank run')
     if args.direction_bank_path:
         args.bank_sha256 = check_training_bank(args, resolve_resume_save_dir(args.resume_dir))
     prior_factors = parse_attr_spec(args.bank_prior_factors)
@@ -2117,6 +2130,13 @@ if __name__ == '__main__':
     if DDS_PROJECT and args.dds_grad_ratio <= 0:
         raise ValueError('--dds_project works on the gradients --dds_grad_ratio computes; set it > 0')
     torch.manual_seed(args.seed)
+    if args.adaptive_layer_gate:
+        import random
+        import numpy as np
+        random.seed(args.seed)
+        np.random.seed(args.seed)
+        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.deterministic = True
     args.code_version = code_version()
     print(f'** code version {args.code_version}, seed {args.seed}')
 
@@ -2173,6 +2193,9 @@ if __name__ == '__main__':
         train_T=False,
         layer_embed=args.velocity_layer_embed,
     ).cuda()
+    if args.adaptive_layer_gate:
+        attach_gate(prior, len(args.attribute_index))
+        print('** G1 adaptive layer gate enabled (18 layers, initial gain 0.95)')
     _transport_on = args.transport_kinetic_weight > 0 or args.transport_jacobian_weight > 0
     if _transport_on:
         print(f'** transport regularizer on {set_transport_reg(prior, True, args.transport_target)} CNF block(s) '
@@ -2958,7 +2981,9 @@ if __name__ == '__main__':
                 guided_delta = direction_bank(flow_delta, attr_delta, attr_idx=mid_idx, latent=latent,
                                               route_scores=attr_cond.detach())
             else:
-                guided_delta = flow_delta
+                # Use the actual forward condition, including source recentering.
+                guided_delta, layer_gains = gate_delta(
+                    prior, latent, flow_delta, src_cond[:, -attr_cond.size(1):], new_attr_cond)
 
             loss_bank_prior = torch.zeros([], device=latent.device, dtype=latent.dtype)
             bank_prior_weight = 0.0
@@ -3714,6 +3739,17 @@ if __name__ == '__main__':
                     attr_scale_grad_norm = _zero.detach().clone()
                 else:
                     attr_scale_grad_norm = attr_scales.attr_log_scales.grad.detach().norm()
+                if args.adaptive_layer_gate and (local_step < args.grad_accum_steps
+                                                 or n_iter % 500 < len(args.attribute_index)):
+                    grad = prior.layer_gate.head.weight.grad
+                    if grad is None or not torch.isfinite(grad).all():
+                        raise RuntimeError('G1 head has missing or non-finite gradients')
+                    gains = layer_gains.detach().squeeze(-1)
+                    gate_attr = args.attribute_index[n_iter % len(args.attribute_index)] if args.attribute_sampling == 'cycle' else 'mixed'
+                    print(f'[G1] step={n_iter} attr={gate_attr} head_grad={grad.norm().item():.3e} '
+                          f'mean={gains.mean().item():.5f} '
+                          f'batch_std={gains.std(0, unbiased=False).mean().item():.5f} '
+                          f'layer_std={gains.std(1, unbiased=False).mean().item():.5f}')
                 torch.nn.utils.clip_grad_norm_(clip_params, max_norm=1.0)
                 optimizer.step()
                 scheduler.step()

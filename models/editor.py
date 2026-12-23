@@ -7,6 +7,7 @@ import torch
 from common.attr_tables import DEFAULT_SOFT_TARGET, SOFT_TARGET_TABLE, bank_num_k
 from common.id_loss import IDLoss
 from models.conditioner import IdentityAttributeConditioner
+from models.layer_gate import gate_delta, prepare_gate
 from models.direction_bank import AttributeDirectionBank, bank_mix_at, parse_attr_spec
 from models.flows.flow import cnf, state_has_layer_embed
 
@@ -145,6 +146,7 @@ class SDFlow(object):
         # and a mismatch loads garbage weights without an error. Pass
         # use_run_config=False for full manual control.
         bank_cfg = {}
+        cfg = {}
         if use_run_config:
             cfg_path = _find_run_config(ckpt_dir)
             if cfg_path is not None:
@@ -266,6 +268,7 @@ class SDFlow(object):
 
         flow_condition_dim = self.conditioner.condition_dim
         _prior_file = _find_latest_ckpt(ckpt_dir, 'prior', ckpt_step)
+        prior_state = torch.load(_prior_file, map_location='cpu')
         self.flow = cnf(
             512,
             flow_modules,
@@ -277,8 +280,11 @@ class SDFlow(object):
             gate_init_bias=lag_gate_init_bias,
             attr_context_dim=len(self.class_indices),
             train_T=False,
-            layer_embed=state_has_layer_embed(torch.load(_prior_file, map_location='cpu')),
+            layer_embed=state_has_layer_embed(prior_state),
         ).to(self.device)
+        prepare_gate(self.flow, prior_state, len(self.class_indices),
+                     cfg.get('adaptive_layer_gate'), direction_bank_path)
+        del prior_state
         filename = _prior_file
         _load_state_allow_old_pos(self.flow, filename)
         self.flow.eval()
@@ -446,6 +452,8 @@ class SDFlow(object):
             # route_scores: read only by --age_gate_by_strata runs
             delta = self.direction_bank(delta, attr_delta, attr_idx=attr_idx, latent=inputs,
                                         route_scores=attr_cond)
+        else:
+            delta, _ = gate_delta(self.flow, inputs, delta, attr_cond, new_attr_cond)
         if self.final_delta_max_norm is not None:
             n = delta.reshape(delta.shape[0], -1).norm(dim=1)
             delta = delta * (self.final_delta_max_norm / n.clamp(min=1e-8)).clamp(max=1.0).view(-1, 1, 1)

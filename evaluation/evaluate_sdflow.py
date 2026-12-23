@@ -62,6 +62,7 @@ from common.ops import load_network
 from common.version import code_version
 from models.dataset import SDFlowDataset
 from models.flows.flow import cnf, state_has_layer_embed
+from models.layer_gate import gate_delta, prepare_gate
 from models.attribute_estimator import AttributeClassifier
 from models.conditioner import IdentityAttributeConditioner
 from models.stylegan2.model import Generator
@@ -494,6 +495,7 @@ def build_fid(args):
 # Model-structure keys that MUST match training; anything here silently loaded
 # wrong under strict=False used to produce plausible-looking garbage metrics.
 RUN_CONFIG_KEYS = [
+    'adaptive_layer_gate',
     'attribute_index', 'flow_modules', 'num_blocks', 'velocity_field',
     'lag_gate_hidden_dim', 'lag_gate_init_bias', 'id_cond_dim', 'id_cond_scale',
     'attr_backbone', 'conditioner_backbone', 'clip_model', 'fused_hidden_dim',
@@ -682,6 +684,15 @@ def load_models(args):
         layer_embed=state_has_layer_embed(_prior_state),     # --velocity_layer_embed runs
     ).to(device).eval()
 
+    prepare_gate(prior, _prior_state, num_attrs, getattr(args, 'adaptive_layer_gate', None),
+                 args.direction_bank_path)
+    if hasattr(prior, 'layer_gate'):
+        # Full ODE solves draw Hutchinson noise. Repeat the same evaluation
+        # with the same seed, batch order and solver (including B0 defaults).
+        torch.manual_seed(1)
+        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.deterministic = True
+        print('[G1] adaptive layer gate enabled for editing (evaluation seed 1)')
     print(f'Loading prior  ← {prior_ckpt}')
     _check_load(prior.load_state_dict(_prior_state, strict=False), 'prior')
     apply_ode_args(prior, args, 'prior')
@@ -1054,7 +1065,8 @@ def closed_loop_edit(prior, conditioner, G, direction_bank, attr_teacher, latent
             new[:, local_idx] = edited_attr_value(ac[:, local_idx], step, global_idx,
                                                   direction=direction)
             raw, _ = prior(mid, torch.cat([id_cond, new], 1), zero_pad, reverse=True)
-            delta = cap_delta_norm(raw - w, _FINAL_DELTA_MAX_NORM) * _EDIT_GAIN
+            delta, _ = gate_delta(prior, w, raw - w, ac, new)
+            delta = cap_delta_norm(delta, _FINAL_DELTA_MAX_NORM) * _EDIT_GAIN
         w_new = w + delta
         face = G([w_new], input_is_latent=True, randomize_noise=False)[0].clamp(-1, 1)
         p_t = torch.sigmoid(attr_teacher(resize_for_judge(face, (256, 256)))[0])[:, global_idx]
@@ -1419,7 +1431,8 @@ def edit_single_attribute(prior, conditioner, G, id_criterion,
                                          latent, attr_cond, id_cond, [attr_global_idx])
         new_latents = latent + guided_delta
     elif direction_bank is None:
-        new_latents = latent + cap_delta_norm(new_latents_raw - latent, _FINAL_DELTA_MAX_NORM)
+        delta, _ = gate_delta(prior, latent, new_latents_raw - latent, attr_cond, new_attr_cond)
+        new_latents = latent + cap_delta_norm(delta, _FINAL_DELTA_MAX_NORM)
     else:
         new_latents = new_latents_raw      # --bypass_glasses_direction_bank (eval-only)
     new_latents = id_project(G, id_criterion, latent, new_latents)   # --id_project_gamma (off by default)
@@ -1547,8 +1560,12 @@ def edit_multi_attribute(prior, conditioner, G, id_criterion,
         new_latents_raw, _ = prior(mid_latent, new_cond, zero_pad, reverse=True)
         flow_delta = new_latents_raw - latent
         attr_delta = new_attr_cond - attr_cond
-        guided_delta = bank_guided_delta(direction_bank, flow_delta, attr_delta, local_idx, latent,
-                                         attr_cond, id_cond, attr_global_idxs)
+        if direction_bank is None:
+            delta, _ = gate_delta(prior, latent, flow_delta, attr_cond, new_attr_cond)
+            guided_delta = cap_delta_norm(delta, _FINAL_DELTA_MAX_NORM)
+        else:
+            guided_delta = bank_guided_delta(direction_bank, flow_delta, attr_delta, local_idx, latent,
+                                             attr_cond, id_cond, attr_global_idxs)
         deltas.append(guided_delta)
 
     if compose == 'orth' and len(deltas) > 1:
