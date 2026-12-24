@@ -167,3 +167,21 @@ nohup python -u -m scripts.shortcut_budget_audit --checkpoint_dir output/SDFlow/
 - 膚色看 `upper DE`（鼻尖以上的皮膚）。`skin DE` 含鬍子區域，刮鬍子也會改變它。
 - `contrasts.csv`：以臉為單位成對重抽樣的 95% 區間。先看 `swap - cut`（方向庫後段有沒有額外價值），再看 `swap - base`。
 - 只有 `swap` 優於同切點的 `cut`，才支持方向庫的貢獻。之後才考慮訓練時的變化預算（尚未實作）。
+
+## ISDC：40 維語意漂移診斷（待跑，只推論）
+
+程式：`scripts/isdc_diagnosis.py`，開發集 0–499。有方向庫、B0、G1 的 checkpoint 都能用，需要 R50 與 r18 評審。
+
+```bash
+python -u -m scripts.isdc_diagnosis --checkpoint_dir output/SDFlow/<run> --batch 4
+```
+
+輸出在 `<run>/isdc_diagnosis/`：`report.md`、各表 CSV、`readings.pt`（可用 `--from_readings` 重算表格）。每 100 張存一次讀值。
+
+進入 ISDC 訓練的條件（跑之前先定好）：
+
+1. 「反演感知」：以評審計算的不罰比例，多數編輯方向高於打亂對照。否則 D 與現有的 `|A(y) − A(x̂)|` 差別只是讀值誤差。
+2. r34 看得到評審看到的漂移，否則只會學到騙過 r34。
+3. 口紅分數要和實測唇色相關，才能宣稱 ISDC 處理過紅。
+
+已知風險：`nomakeup` 用 r34 壓住口紅、濃妝、耳環，r18 掉了 15 個百分點。關聯矩陣（`dependency.csv`）只用來描述，不當作允許改變的程度。
