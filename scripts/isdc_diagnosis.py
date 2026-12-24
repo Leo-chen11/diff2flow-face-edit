@@ -477,6 +477,9 @@ def main():
         p.error('Run without --preserve_boundaries / --id_project_gamma')
     if args.step is None:
         args.step = E._latest_step(args.checkpoint_dir)
+    # Before any folder is made: scripts.train_g1 refuses to train into a run folder that already exists.
+    if args.step is None or not os.path.exists(E._ckpt_path(args.checkpoint_dir, 'prior', args.step)):
+        p.error(f'No prior checkpoint (step {args.step}) in {args.checkpoint_dir}: is the training finished?')
     out = reserve_output(args.out_dir or Path(args.checkpoint_dir) / 'isdc_diagnosis')
     print('Output:', out, flush=True)
     r = collect(args, out)

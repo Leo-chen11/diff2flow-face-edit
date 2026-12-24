@@ -133,6 +133,7 @@ class TestDiagnosis(unittest.TestCase):
 
         E = types.ModuleType('evaluation.evaluate_sdflow')
         E.build_parser, E.apply_run_config, E._latest_step = parser, lambda a: a, lambda d: 100000
+        E._ckpt_path = lambda root, key, step: f'{root}/{key}-{step}'
         E.load_models = lambda a: (torch.nn.Identity(), types.SimpleNamespace(
             make_condition=lambda img, w, i: (None, None, None)), draw, None, lambda x: (torch.logit(probs(x, 1.)),), None, None)
         E.build_optional_judges = lambda a, i, c: (None, None, None, lambda x: (torch.logit(probs(x, 1.1)),), None,
@@ -154,6 +155,11 @@ class TestDiagnosis(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, replaced_modules(fake), cuda[0], cuda[1]:
             with open(f'{tmp}/i.csv', 'w') as f:
                 f.write('path,split\n' + ''.join(f'{i}.png,{i % 2}\n' for i in range(3000)))
+            with patch.object(sys, 'argv', ['x', '--checkpoint_dir', f'{tmp}/untrained']), \
+                    patch.object(sys, 'stderr'), self.assertRaises(SystemExit):
+                isdc.main()
+            self.assertFalse((Path(tmp) / 'untrained').exists())        # must not block the training that will make it
+            (Path(tmp) / 'prior-100000').touch()
             torch.save(dict(paths=[f'{i}.png' for i in range(3000)], values=torch.rand(3000, 40)), f'{tmp}/s.pth')
             with patch.object(sys, 'argv', ['x', '--checkpoint_dir', tmp, '--index_file', f'{tmp}/i.csv', '--workers', '0',
                                             '--train_scores', f'{tmp}/s.pth', '--boot', '50']):
