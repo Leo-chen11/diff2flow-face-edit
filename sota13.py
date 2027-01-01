@@ -1,8 +1,12 @@
 """Evaluate the 13-method FFHQ development panel from the repository root.
 
 python sota13.py                  # file/manifest inventory, no GPU
-python -u sota13.py --smoke       # eight candidates, G1 + SDFlow-5
+python -u sota13.py --smoke       # eight candidates, selected Ours + SDFlow-5
 python -u sota13.py --run         # all available methods, nonzero exit for partial results
+SOTA13_OURS=legacy selects the original final256fix (130k). SOTA13_OUTPUT
+locates the four image caches and the original run on a separate disk.
+Use SOTA13_RUN to specify that run directly and SOTA13_BANK for relocated
+bank metadata. Tables are always written under the local output directory.
 For a separate test set use --offset N --calibration PATH_TO_DEV_RUN and
 matching *_DIR manifests. The default off500 report is descriptive only.
 """
@@ -23,14 +27,37 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 P = Path
 O = P("output")
 B = O / "baselines"
-G1 = P(os.getenv("G1", "output/SDFlow/g1_layer_gate")).expanduser()
+EXTERNAL = P(os.getenv("SOTA13_OUTPUT", str(O))).expanduser()
+PROFILE = os.getenv("SOTA13_OURS", "g1")
+if PROFILE not in ("g1", "legacy"):
+    raise SystemExit("SOTA13_OURS must be g1 or legacy")
+LEGACY = PROFILE == "legacy"
+OURS = "ours_nocr" if LEGACY else "g1"
+OURS_STEP = 130000 if LEGACY else 100000
+ORIGINAL = "multi_v1_min_2teach_seed1_bn_ctrl_wsd_from50k_long_abl_custom_s1_final256fix"
+
+
+def selected_run():
+    if not LEGACY:
+        return P(os.getenv("G1", "output/SDFlow/g1_layer_gate")).expanduser()
+    if os.getenv("SOTA13_RUN"):
+        p = P(os.environ["SOTA13_RUN"]).expanduser()
+        return p.parent if p.name == "save_models" else p
+    candidates = [base / ORIGINAL for root in (EXTERNAL, O) for base in (root / "SDFlow", root)]
+    for p in candidates:
+        if (p / "config.json").is_file() and (p / "save_models" / "prior-0130000").is_file():
+            return p
+    return candidates[0]
+
+
+RUN = selected_run()
 SDF = P(os.getenv("SDF", "output/sdflow_original_5attr/save_models")).expanduser()
 STEP = int(os.getenv("SDF_STEP", "17549"))
 ATTR = {15: "Eyeglasses", 20: "Male", 39: "Young", 31: "Smiling", 5: "Bangs"}
 ALL = list(ATTR)
 LEVELS = [40, 50, 60, 70, 80, 90, 95]
 SCALES = {
-    "g1": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 0.95, 1, 1.25, 1.5, 2],
+    OURS: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 0.95, 1, 1.25, 1.5, 2],
     "sdflow5": [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 1, 1.5, 2, 3],
     "lt": [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4],
     "gradctrl": [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 15, 18, 22, 26, 32],
@@ -50,9 +77,9 @@ MAIN = [
     "plugen",
     "styleflow",
     "sdflow5",
-    "g1",
+    OURS,
 ]
-CROSS = ["sdflow5", "g1", "hedit", "flowedit"]
+CROSS = ["sdflow5", OURS, "hedit", "flowedit"]
 PANELS = {
     "A": (MAIN, ALL, 90),
     "B": (CROSS, ALL, 80),
@@ -71,7 +98,7 @@ LABELS = dict(
             "PluGeN",
             "StyleFlow",
             "SDFlow-5",
-            "Ours (G1)",
+            "Ours (130k)" if LEGACY else "Ours (G1)",
             "h-Edit",
             "FlowEdit (Li)",
             "LatRef-Diff",
@@ -87,7 +114,7 @@ def attrs(m):
 
 
 def folder(m):
-    return P(os.getenv(m.upper() + "_DIR", str(O / m))).expanduser()
+    return P(os.getenv(m.upper() + "_DIR", str(EXTERNAL / m))).expanduser()
 
 
 def read(p):
@@ -104,15 +131,33 @@ def needed(files):
         raise ValueError("missing " + ", ".join(missing))
 
 
+def bank_path(config):
+    if not LEGACY:
+        return None
+    raw = config.get("direction_bank_path")
+    if not raw:
+        raise ValueError("Expected a bank-trained final256fix run (missing direction_bank_path)")
+    if os.getenv("SOTA13_BANK"):
+        path = P(os.environ["SOTA13_BANK"]).expanduser()
+    else:
+        saved = P(raw.replace(chr(92), "/")).expanduser()
+        paths = [saved, P("data") / saved.name, EXTERNAL.parent / "data" / saved.name]
+        path = next((p for p in paths if p.is_file()), saved)
+    needed([path])
+    return str(path)
+
+
 def shared():
+    parts = ("prior", "conditioner", "direction_bank" if LEGACY else "attr_scales")
     needed(
         [
-            G1 / "config.json",
-            *[G1 / "save_models" / (k + "-0100000") for k in ("prior", "conditioner", "attr_scales")],
+            RUN / "config.json",
+            *[RUN / "save_models" / f"{k}-{OURS_STEP:07d}" for k in parts],
             *[
                 P("data") / f
                 for f in [
                     "r50_celebahq_eval.pth",
+                    "r34_a40_age_256_classifier.pth",
                     "model_ir_se50.pth",
                     "celeba_attr_resnet18.pth",
                     "parsing_bisenet.pth",
@@ -124,11 +169,17 @@ def shared():
             ],
         ]
     )
-    c = read(G1 / "config.json")
-    if c.get("attribute_index") != ALL or not c.get("adaptive_layer_gate") or c.get("direction_bank_path"):
-        raise ValueError("Expected G1 with gate, no bank and attributes " + str(ALL))
+    c = read(RUN / "config.json")
+    if c.get("attribute_index") != ALL:
+        raise ValueError("Expected attribute order " + str(ALL))
+    if LEGACY:
+        if c.get("adaptive_layer_gate"):
+            raise ValueError("Expected original final256fix without the G1 gate")
+    elif not c.get("adaptive_layer_gate") or c.get("direction_bank_path"):
+        raise ValueError("Expected G1 with gate and no bank")
     if not P("data/FFHQ").is_dir():
         raise ValueError("missing data/FFHQ")
+    return bank_path(c)
 
 
 def inventory(m, offset):
@@ -224,9 +275,9 @@ def worker(opts, m, out):
     torch.backends.cudnn.benchmark = False
     flags = [
         "--checkpoint_dir",
-        str(G1),
+        str(RUN),
         "--step",
-        "100000",
+        str(OURS_STEP),
         "--eval_resize",
         "area",
         "--batch",
@@ -236,11 +287,13 @@ def worker(opts, m, out):
         "--independent_attr_backbone",
         "r50",
     ]
+    if LEGACY:
+        flags.extend(["--direction_bank_path", bank_path(read(RUN / "config.json"))])
     sys.argv = [sys.argv[0], *flags]
     args = E.apply_run_config(E.build_parser().parse_args(flags))
     E._RESIZE_MODE = "area"
     if args.attribute_index != ALL:
-        raise ValueError("incorrect G1 attributes")
+        raise ValueError("incorrect Ours attributes")
     args.sdflow_ckpt_dir, args.sdflow_step, args.sdflow_attrs = str(SDF), STEP, ALL
     args.sdflow_img_size, args.sdflow_backbone = 256, "auto"
     args.deltaedit_dir, args.deltaedit_threshold, args.deltaedit_removal, args.deltaedit_prompt = (
@@ -254,7 +307,13 @@ def worker(opts, m, out):
     args.adatrans_dir, args.idstyle_dir = str(B / "adatrans"), str(B / "idstyle_learnable")
     args.styleflow_ckpt = str(B / "styleflow/styleflow.pth")
     prior, conditioner, G, id_criterion, _, _, direction_bank = E.load_models(args)
-    if direction_bank is not None:
+    if LEGACY:
+        if direction_bank is None or not (
+            direction_bank.bank_mode == "prior"
+            or (direction_bank.bank_mode == "anneal" and direction_bank.bank_mix == 0.0)
+        ):
+            raise ValueError("Expected final256fix with prior mode or zero annealed bank mix at 130k")
+    elif direction_bank is not None:
         raise ValueError("unexpected direction bank")
     teacher = E.AttributeClassifier(backbone="r50")
     teacher.load_state_dict(E.load_network(args.independent_attr_weights))
@@ -267,7 +326,9 @@ def worker(opts, m, out):
     if inc is None:
         raise RuntimeError("Need torchmetrics, torch-fidelity and Inception weights")
     kind = (
-        "images" if m in IMAGES else dict(g1="model", sdflow5="sdflow", idstyle_learnable="idstyle").get(m, m)
+        "images"
+        if m in IMAGES
+        else {OURS: "model", "sdflow5": "sdflow", "idstyle_learnable": "idstyle"}.get(m, m)
     )
     inventory_data = inventory(m, opts.offset)
     attrs = list(inventory_data)
@@ -718,11 +779,11 @@ def main():
     p.add_argument("--dest", type=P, help=argparse.SUPPRESS)
     opts = p.parse_args()
     if opts.batch < 1 or opts.offset < 0 or (opts.smoke and (opts.methods or opts.calibration)):
-        p.error("use positive batch, nonnegative offset; smoke runs G1 and SDFlow-5 only")
+        p.error("use positive batch, nonnegative offset; smoke runs selected Ours and SDFlow-5 only")
     if opts.worker:
         worker(opts, opts.worker, opts.dest)
         return
-    methods = ["g1", "sdflow5"] if opts.smoke else list(dict.fromkeys(opts.methods or list(SCALES) + IMAGES))
+    methods = [OURS, "sdflow5"] if opts.smoke else list(dict.fromkeys(opts.methods or list(SCALES) + IMAGES))
     if opts.calibration:
         c = read(opts.calibration / "run.json")
         if c["mode"] != "development" or abs(opts.offset - c["offset"]) < 500:
@@ -735,11 +796,14 @@ def main():
         print(m, msg, flush=True)
 
     try:
-        shared()
-        log("Shared", "OK " + str(G1))
+        bank = shared()
+        log("Shared", f"OK {OURS} step={OURS_STEP} run={RUN} bank={bank}")
     except Exception as exc:
         log("Shared", "BLOCKED " + str(exc))
     for m in methods:
+        if m == OURS and status["Shared"].startswith("BLOCKED"):
+            log(m, "BLOCKED see Shared above")
+            continue
         try:
             spec = inventory(m, opts.offset)
             log(m, "files present: " + ", ".join(f"{ATTR[g]}={len(z[0])} strengths" for g, z in spec.items()))
@@ -752,6 +816,7 @@ def main():
     if not (opts.smoke or opts.run):
         sys.exit(int(len(ready) != len(methods)))
     mode = "smoke" if opts.smoke else ("held-out" if opts.calibration else "development")
+    O.mkdir(exist_ok=True)
     out = opts.resume or P(tempfile.mkdtemp(prefix="sota13_" + mode + "_", dir=O))
     print("Output:", out, flush=True)
     settings = dict(
@@ -761,8 +826,11 @@ def main():
         batch=opts.batch,
         seed=1,
         calibration=str(opts.calibration),
-        G1=str(G1),
-        G1_step=100000,
+        **(
+            dict(ours_nocr=str(RUN), ours_nocr_step=OURS_STEP, bank=bank)
+            if LEGACY
+            else dict(G1=str(RUN), G1_step=OURS_STEP)
+        ),
         SDF=str(SDF),
         SDF_step=STEP,
         sdflow_assumed_order=ALL,
@@ -815,8 +883,8 @@ def main():
                 done[m] = r
                 log(m, "measured")
         save(out / "status.json", status)
-        if not done and m == "g1" and not opts.methods:
-            print("G1 failed, stopping before expensive baselines.")
+        if not done and m == OURS and not opts.methods:
+            print(LABELS[OURS], "failed, stopping before expensive baselines.")
             break
     try:
         if done:
