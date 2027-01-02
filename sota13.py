@@ -248,6 +248,57 @@ def inventory(m, offset):
     return {g: (SCALES[m], {}) for g in ALL}
 
 
+class TorchReplay:
+    """Replay the sweep's actual Torch draws, including the CNF Hutchinson probes.
+
+    The metrics pass skips most strengths. Seeding either the whole worker or
+    each pass once therefore cannot reproduce the random stream. Record the
+    small generator states without changing the sweep or storing images.
+    """
+
+    def __init__(self):
+        self.states = {}
+
+    def sync(self, final, device, key):
+        import torch
+
+        if not final:
+            cuda = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+            self.states[key] = (torch.get_rng_state(), cuda)
+        else:
+            cpu, cuda = self.states.pop(key)
+            torch.set_rng_state(cpu)
+            if cuda is not None:
+                torch.cuda.set_rng_state(cuda, device)
+
+
+def summarize_scores(rows, areas, requests):
+    """Match editing_curves: region and background require >100 pixels each.
+
+    Never drop a face from other metrics or convert numerical failures to missing data.
+    """
+    import numpy as np
+
+    values = np.asarray(rows, dtype=np.float64)
+    pixels = np.asarray(areas)
+    n = len(requests)
+    if not n or values.shape != (n, len(METRICS)) or pixels.shape != (n, 2):
+        raise ValueError("incomplete score or mask data")
+    if not np.isfinite(values).all() or not np.isfinite(pixels).all() or (pixels < 0).any():
+        raise ValueError("non-finite scores or invalid mask area")
+    means = values.mean(axis=0).tolist()
+    skipped = []
+    counts = [n] * len(METRICS)
+    for col, area in zip((METRICS.index("RP %"), METRICS.index("BG-PSNR")), pixels.T):
+        keep = area > 100
+        counts[col] = int(keep.sum())
+        if counts[col] < n:
+            means[col] = float(values[keep, col].mean()) if keep.any() else None
+            for j in np.flatnonzero(~keep):
+                skipped.append([METRICS[col], requests[j][0], int(area[j])])
+    return dict(metrics=means, valid_counts=counts, mask_exclusions=skipped)
+
+
 def worker(opts, m, out):
     import lpips
     import numpy as np
@@ -505,13 +556,14 @@ def worker(opts, m, out):
     groups = ["B"] if kind == "images" else (["A", "B"] if m in CROSS else ["A"])
     records = defaultdict(list)
     seen_ids = defaultdict(list)
+    replay = TorchReplay()
 
     def outside(s1, s2, classes, r):
         return 1 - dilate_mask(torch.maximum(D.class_mask(s1, classes), D.class_mask(s2, classes)), r)
 
     def ratio(mask, v):
         n = mask.sum((1, 2, 3))
-        return ((mask * v).sum((1, 2, 3)) / n.clamp(min=1)).masked_fill(n <= 100, float("nan"))
+        return (mask * v).sum((1, 2, 3)) / n.clamp(min=1), n
 
     @torch.no_grad()
     def sweep(final):
@@ -521,6 +573,8 @@ def worker(opts, m, out):
             ids_batch = list(range(seen, seen + len(img)))
             seen += len(img)
             img, latent = img.cuda(), latent.cuda()
+            batch_key = tuple(ids_batch)
+            replay.sync(final, latent.device, batch_key)
             sf_cond = pg_labels = de_feat = id_cond = attr_cond = None
             if sflow is not None or pg is not None:
                 p = pred.float().reshape(len(img), -1)[:, :40].cuda()
@@ -568,8 +622,13 @@ def worker(opts, m, out):
                     if not subset:
                         continue
                     key = group + str(g)
+                    requests = [[i, sign, str(ds.image_list[i])] for _, _, i, sign in subset]
                     if not final:
-                        seen_ids[key].extend([[i, sign, str(ds.image_list[i])] for _, _, i, sign in subset])
+                        seen_ids[key].extend(requests)
+                    else:
+                        first = len(measured[key])
+                        if requests != seen_ids[key][first : first + len(requests)]:
+                            raise ValueError(f"{m} {key}: face IDs or directions changed near {ids_batch}")
                 scales = inventory_data[g][0] if not opts.smoke else inventory_data[g][0][:2]
                 if final:
                     scales = sorted(
@@ -580,6 +639,7 @@ def worker(opts, m, out):
                         }
                     )
                 for sc in scales:
+                    replay.sync(final, latent.device, (batch_key, g, sc))
                     if kind == "images":
                         keep = torch.zeros_like(valid)
                         keep[[v[0] for v in batch]] = True
@@ -618,11 +678,12 @@ def worker(opts, m, out):
                         ap = same.sum(1) / mask.sum(1).clamp(min=1)
                         es = D.parse_seg(parser, e)
                         diff = e - ref
-                        reg = ratio(
+                        reg, region_n = ratio(
                             outside(seg, es, *D.EDIT_REGIONS[g]),
                             (diff.abs().amax(1, keepdim=True) <= 10 / 127.5).float(),
                         )
-                        bg = ratio(outside(seg, es, D._HEAD, 4), diff.square().mean(1, keepdim=True))
+                        bg, bg_n = ratio(outside(seg, es, D._HEAD, 4), diff.square().mean(1, keepdim=True))
+                        areas = torch.stack((region_n, bg_n), 1).cpu().numpy()
                         scores.extend(
                             [
                                 100 * ap,
@@ -636,7 +697,8 @@ def worker(opts, m, out):
                     vals = torch.stack(scores, 1).cpu().numpy()
                     for j, rank, i, sign in batch:
                         if not np.isfinite(vals[j]).all():
-                            raise ValueError(f"non-finite metric {m} {g} {sc} {i}")
+                            bad = [METRICS[t] for t in np.flatnonzero(~np.isfinite(vals[j]))]
+                            raise ValueError(f"non-finite {bad} method={m} attr={g} scale={sc} face={i}")
                         for group in groups:
                             if group == "B" and rank >= 100:
                                 continue
@@ -644,7 +706,14 @@ def worker(opts, m, out):
                             if not final:
                                 records[key, sc].append(vals[j])
                             elif sc == result[key]["scale"]:
+                                expected = records[key, sc][len(measured[key])]
+                                if not np.allclose(vals[j, :2], expected, atol=1e-4):
+                                    raise ValueError(
+                                        f"{m} {key} ({ATTR[g]}) face={i} {sign} scale={sc}: "
+                                        f"R50/ArcFace sweep={expected.tolist()} replay={vals[j, :2].tolist()}"
+                                    )
                                 measured[key].append(vals[j])
+                                mask_areas[key].append(areas[j])
                                 store[key + "real"].append(real[j])
                                 store[key + "edit"].append(features[j])
 
@@ -679,16 +748,22 @@ def worker(opts, m, out):
                 scale=sc, points=points, requests=pairs, tradeoff=[cross(points, t)[1] for t in LEVELS]
             )
     measured = defaultdict(list)
+    mask_areas = defaultdict(list)
     store = defaultdict(list)
     sweep(True)
     for k, v in result.items():
         if len(measured[k]) != len(v["requests"]):
             raise ValueError("incomplete metrics " + k)
-        v["metrics"] = np.mean(measured[k], axis=0, dtype=np.float64).tolist()
+        v.update(summarize_scores(measured[k], mask_areas[k], v["requests"]))
+        if v["mask_exclusions"]:
+            print(m, k, "excluded mask measurements [metric, face, pixels]:", v["mask_exclusions"])
+        for suffix in ("real", "edit"):
+            if not np.isfinite(store[k + suffix]).all():
+                raise ValueError(f"non-finite FID features: {m} {k} {suffix}")
         if not np.allclose(
             v["metrics"][:2], next([a * 100, i] for s, a, i in v["points"] if s == v["scale"]), atol=1e-4
         ):
-            raise ValueError("replayed strength disagrees with sweep: " + k)
+            raise ValueError(f"{m} {k}: replayed strength {v['scale']} disagrees with sweep")
     np.savez(out / (m + ".npz"), **{k: np.asarray(v) for k, v in store.items()})
     save(out / (m + ".json"), result)
 
@@ -698,15 +773,21 @@ def report(out, done, mode):
     import numpy as np
     from sota_tables import fid, table, write
 
-    details, curves = [], []
+    details, curves, coverage, excluded = [], [], [], []
     for m in done:
         for k, r in done[m].items():
             index = [k[0], LABELS[m], ATTR[int(k[1:])], len(r["requests"])]
             details.append(index + [r["scale"], *r["metrics"], *r["tradeoff"]])
+            # Earlier successful workers rejected every undefined measurement.
+            counts = r.get("valid_counts", [len(r["requests"])] * len(METRICS))
+            coverage.append(index + [r["scale"], *counts])
+            excluded.extend(index + [r["scale"], *row] for row in r.get("mask_exclusions", []))
             curves.extend(index + [s, 100 * a, i] for s, a, i in r["points"])
     head = ["Sample", "Method", "Attribute", "N"]
     write(out / "attributes.csv", head + ["Strength"] + METRICS + [f"ID@{v}" for v in LEVELS], details)
     write(out / "curves.csv", head + ["Strength", "R50 %", "ArcFace"], curves)
+    write(out / "metric_coverage.csv", head + ["Strength"] + ["N " + name for name in METRICS], coverage)
+    write(out / "mask_exclusions.csv", head + ["Strength", "Metric", "Face", "Pixels"], excluded)
     for panel, (methods, aa, target) in PANELS.items():
         if mode == "smoke" and panel != "A":
             continue
@@ -719,7 +800,7 @@ def report(out, done, mode):
             rr = [done[m][k] for k in keys]
             with np.load(out / (m + ".npz")) as f:
                 x, y = (np.concatenate([f[k + tag] for k in keys]) for tag in ["edit", "real"])
-            v = np.mean([r["metrics"] for r in rr], axis=0).tolist()
+            v = [None if None in col else float(np.mean(col)) for col in zip(*(r["metrics"] for r in rr))]
             dist = fid(x, y) if len(x) > 1 else None
             one.append([LABELS[m], *v[:5], dist, *v[5:]])
             scores = [
@@ -767,8 +848,8 @@ def main():
     mode.add_argument("--smoke", action="store_true")
     mode.add_argument("--check", action="store_true")
     p.add_argument("--methods", nargs="+", choices=list(LABELS))
-    p.add_argument("--batch", type=int, default=2)
-    p.add_argument("--offset", type=int, default=500)
+    p.add_argument("--batch", type=int, help="Batch size (default 2, or the saved size on resume)")
+    p.add_argument("--offset", type=int, help="First candidate (default 500, or the saved offset on resume)")
     p.add_argument(
         "--calibration", type=P, help="A non-overlapping full development directory with method JSONs"
     )
@@ -778,6 +859,11 @@ def main():
     p.add_argument("--worker", choices=list(LABELS), help=argparse.SUPPRESS)
     p.add_argument("--dest", type=P, help=argparse.SUPPRESS)
     opts = p.parse_args()
+    previous = read(opts.resume / "run.json") if opts.resume else {}
+    if opts.batch is None:
+        opts.batch = previous.get("batch", 2)
+    if opts.offset is None:
+        opts.offset = previous.get("offset", 500)
     if opts.batch < 1 or opts.offset < 0 or (opts.smoke and (opts.methods or opts.calibration)):
         p.error("use positive batch, nonnegative offset; smoke runs selected Ours and SDFlow-5 only")
     if opts.worker:
@@ -842,7 +928,7 @@ def main():
         images={m: str(folder(m)) for m in methods if m in IMAGES},
     )
     if opts.resume:
-        if read(out / "run.json") != settings:
+        if previous != settings:
             p.error("resume requires matching parameters, methods and model paths")
     else:
         save(out / "run.json", settings)
@@ -864,7 +950,11 @@ def main():
             continue
         path = out / (m + ".log")
         print("Measuring", m, "log", path, flush=True)
-        with path.open("w") as f:
+        with path.open("a" if opts.resume else "w") as f:
+            if opts.resume:
+                print(
+                    "\n--- resume", m, "batch", opts.batch, "offset", opts.offset, "---", file=f, flush=True
+                )
             rc = subprocess.call(
                 [sys.executable, "-u", __file__, *sys.argv[1:], "--worker", m, "--dest", str(out)],
                 stdout=f,
@@ -872,8 +962,9 @@ def main():
                 env=dict(os.environ, PYTHONHASHSEED="1", CUBLAS_WORKSPACE_CONFIG=":4096:8"),
             )
         if rc:
-            log(m, "FAILED " + str(path))
-            print(path.read_text(errors="replace")[-700:])
+            tail = path.read_text(errors="replace").rstrip()[-700:]
+            log(m, f"FAILED {path} | {tail.splitlines()[-1][:300] if tail else f'exit {rc}'}")
+            print(tail)
         else:
             r = read(out / (m + ".json"))
             if any(k in requests and requests[k] != a["requests"] for k, a in r.items()):
